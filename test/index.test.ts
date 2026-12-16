@@ -2,6 +2,7 @@ import {
 	createHmac,
 	createPrivateKey,
 	createPublicKey,
+	createSecretKey,
 	generateKeyPairSync,
 	Sign,
 	sign,
@@ -500,6 +501,167 @@ function expectRejected(
 	expect(result.value).toBeNull();
 	expect(result).not.toHaveProperty("header");
 }
+
+describe("runtime key and token inputs", () => {
+	const key = Buffer.from(secret);
+	const bytes = Uint8Array.from(key);
+	const header = { typ: "JWT", alg: "HS256" };
+	const input = [header, payload]
+		.map((part) => Buffer.from(JSON.stringify(part)).toString("base64url"))
+		.join(".");
+	const signature = createHmac("sha256", bytes)
+		.update(input)
+		.digest("base64url");
+	const token = `${input}.${signature}`;
+	const encodeError = "The key and payload are mandatory!";
+	const decodeError = "The key and token are mandatory!";
+
+	function expectValidPair(): void {
+		expect(encode(key, payload)).toEqual({ error: null, value: token });
+		expect(decode(key, token)).toEqual({
+			error: null,
+			value: payload,
+			header,
+		});
+	}
+
+	function unexpectedAccess(): never {
+		throw new Error("Unexpected coercion or token splitting");
+	}
+
+	// Exercise JavaScript callers without widening the public TypeScript API.
+	const invalid: { name: string; value: unknown }[] = [
+		{ name: "undefined", value: undefined },
+		{ name: "null", value: null },
+		{ name: "empty string", value: "" },
+		{ name: "empty Buffer", value: Buffer.alloc(0) },
+		{ name: "false", value: false },
+		{ name: "true", value: true },
+		{ name: "zero", value: 0 },
+		{ name: "nonzero number", value: 42 },
+		{ name: "NaN", value: Number.NaN },
+		{ name: "bigint", value: 1n },
+		{ name: "symbol", value: Symbol("input") },
+		{ name: "array", value: [secret] },
+		{ name: "object", value: {} },
+		{ name: "boxed number", value: Object(42) },
+		{ name: "boxed string", value: Object(secret) },
+		{
+			name: "object with hooks",
+			value: {
+				[Symbol.toPrimitive]: unexpectedAccess,
+				split: unexpectedAccess,
+			},
+		},
+		{ name: "Uint8Array", value: bytes },
+		{ name: "Int8Array", value: new Int8Array(bytes.buffer) },
+		{ name: "ArrayBuffer", value: bytes.buffer },
+		{ name: "DataView", value: new DataView(bytes.buffer) },
+		{ name: "secret KeyObject", value: createSecretKey(key) },
+		{ name: "private KeyObject", value: createPrivateKey(pem) },
+		{ name: "public KeyObject", value: createPublicKey(crt) },
+	];
+
+	describe.each(invalid)("$name", ({ value }) => {
+		it("rejects the encode key with a nonempty payload", () => {
+			expectValidPair();
+			expectRejected(encode(value as string, payload), encodeError);
+		});
+
+		it("rejects the decode key with a verified token", () => {
+			expectValidPair();
+			expectRejected(decode(value as string, token), decodeError);
+		});
+
+		it("rejects the token with a valid Buffer key", () => {
+			expectValidPair();
+			expectRejected(decode(key, value as string), decodeError);
+		});
+	});
+
+	it("accepts a Buffer key but rejects the same token text in a Buffer", () => {
+		expectValidPair();
+		expectRejected(
+			decode(key, Buffer.from(token) as unknown as string),
+			decodeError
+		);
+	});
+
+	it("rejects a boxed copy of a verified token", () => {
+		expectValidPair();
+		expectRejected(decode(key, Object(token)), decodeError);
+	});
+
+	it("rejects a private KeyObject in place of the signing PEM", () => {
+		expect(encode(pem, payload, "RS256")).toEqual({
+			error: null,
+			value: rsaToken,
+		});
+		expectRejected(
+			encode(
+				createPrivateKey(pem) as unknown as string,
+				payload,
+				"RS256"
+			),
+			encodeError
+		);
+	});
+
+	it("rejects a public KeyObject in place of the certificate", () => {
+		expect(decode(crt, rsaToken, rsaOnly)).toEqual({
+			error: null,
+			value: payload,
+			header: rsaHeader,
+		});
+		expectRejected(
+			decode(
+				createPublicKey(crt) as unknown as string,
+				rsaToken,
+				rsaOnly
+			),
+			decodeError
+		);
+	});
+
+	const invalidKey = bytes as unknown as string;
+
+	it("checks the key before an empty object payload", () => {
+		expectRejected(encode(invalidKey, {}), encodeError);
+	});
+
+	it("checks the key before an unsupported signing algorithm", () => {
+		expectRejected(encode(invalidKey, payload, "none"), encodeError);
+	});
+
+	it("checks the key before token shape", () => {
+		expectRejected(decode(invalidKey, "only.two"), decodeError);
+	});
+
+	it("checks the key before an unsupported verification algorithm", () => {
+		expectRejected(
+			decode(invalidKey, tokenWithAlgorithm("none")),
+			decodeError
+		);
+	});
+
+	it.each([
+		" ",
+		"only.two",
+		"one.two.three.four",
+	])("preserves the token shape error for %j", (text) => {
+		expectRejected(
+			decode(key, text),
+			"The JWT should consist of three parts!"
+		);
+	});
+
+	it("checks the algorithm for a three-part token", () => {
+		expectRejected(
+			decode(key, tokenWithAlgorithm("none")),
+			"The algorithm is not supported!"
+		);
+	});
+});
 
 const hmacAlgorithms = ["HS256", "HS384", "HS512"];
 

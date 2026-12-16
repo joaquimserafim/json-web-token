@@ -106,6 +106,30 @@ class    JWTError extends Error { }
 `EncodeResult` is `{ error: JWTError | null; value: string | null }`.
 `DecodeResult` is `{ error: JWTError | null; value: unknown; header?: JWTHeader }`.
 
+### Key and token formats
+
+Pass a nonempty primitive string or Node.js `Buffer` as the key to
+`encode` and `decode`. Pass the token to `decode` as a nonempty primitive
+string. A `Buffer` containing token text is rejected. The library does
+not trim or coerce these inputs.
+
+JavaScript callers that passed keys as `KeyObject`, `ArrayBuffer`,
+`DataView` or non-Buffer typed arrays must migrate from these undocumented
+inputs. Validate the key and its intended use before converting it. The
+container alone cannot identify its purpose.
+
+- **RSA keys and certificates** must be PEM text, supplied as a string or
+  a `Buffer` containing that text. Convert DER and other non-PEM sources
+  to the appropriate PEM format or reject the configuration. Pinning RS256
+  does not convert key formats.
+- **HMAC secrets** must be independent of asymmetric keys. Preserve the
+  exact secret bytes when converting to a `Buffer`. The library treats a
+  key that falls outside the [PEM detection rule](#security-notes) as an
+  HMAC secret. This can include raw DER bytes.
+
+Choose one expected algorithm per key from trusted configuration and
+[pin it during verification](#locking-decode-to-a-specific-algorithm).
+
 ## Security notes
 
 - **Algorithm selection.** Pin the expected algorithm for each key with

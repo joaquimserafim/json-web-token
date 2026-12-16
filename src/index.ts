@@ -171,7 +171,11 @@ export function decode(
 	token: string,
 	options: DecodeOptions = {}
 ): DecodeResult {
-	if (isMissingKey(key) || !token) {
+	if (
+		!isNonemptyKey(key) ||
+		typeof token !== "string" ||
+		token.length === 0
+	) {
 		return failDecode("The key and token are mandatory!");
 	}
 
@@ -221,12 +225,12 @@ export function decode(
 	};
 }
 
-function isMissingKey(key: Key): boolean {
-	return !key || (Buffer.isBuffer(key) && key.length === 0);
+function isNonemptyKey(key: unknown): boolean {
+	return (typeof key === "string" || Buffer.isBuffer(key)) && key.length > 0;
 }
 
 function encodeValidations(key: Key, payload: unknown): string | null {
-	if (isMissingKey(key) || payload == null) {
+	if (!isNonemptyKey(key) || payload == null) {
 		return "The key and payload are mandatory!";
 	}
 	if (isPlainObject(payload) && Object.keys(payload).length === 0) {
