@@ -100,8 +100,21 @@ function inferKeyKind(key: Key): KeyKind {
 	return head === "-----BEGIN " ? "asymmetric" : "secret";
 }
 
+function resolveAlgorithm(
+	name: unknown
+): { name: AlgorithmName; spec: AlgorithmSpec } | null {
+	if (typeof name !== "string" || !Object.hasOwn(algorithms, name)) {
+		return null;
+	}
+	const alg = name as AlgorithmName;
+	return { name: alg, spec: algorithms[alg] };
+}
+
 function algorithmMatchesKey(alg: AlgorithmSpec, kind: KeyKind): boolean {
-	return alg.type === "hmac" ? kind === "secret" : kind === "asymmetric";
+	return (
+		(alg.type === "hmac" && kind === "secret") ||
+		(alg.type === "sign" && kind === "asymmetric")
+	);
 }
 
 function isWrapper(value: unknown): value is PayloadWrapper {
@@ -132,10 +145,12 @@ export function encode(
 			? { ...data.header, ...defaultHeader }
 			: defaultHeader;
 
-	const validationError = encodeValidations(key, payload, algorithm);
+	const validationError = encodeValidations(key, payload);
 	if (validationError) return fail(validationError);
 
-	const algSpec = algorithms[algorithm as AlgorithmName];
+	const resolved = resolveAlgorithm(algorithm);
+	if (!resolved) return fail("The algorithm is not supported!");
+	const algSpec = resolved.spec;
 	if (!algorithmMatchesKey(algSpec, inferKeyKind(key))) {
 		return fail(
 			algSpec.type === "hmac"
@@ -170,14 +185,10 @@ export function decode(
 		return failDecode("The algorithm is not supported!");
 	}
 
-	const algName = header.alg;
-	const algorithm =
-		typeof algName === "string"
-			? algorithms[algName as AlgorithmName]
-			: undefined;
-	if (!algorithm) return failDecode("The algorithm is not supported!");
+	const resolved = resolveAlgorithm(header.alg);
+	if (!resolved) return failDecode("The algorithm is not supported!");
 
-	if (options.algorithms && !options.algorithms.includes(algName as string)) {
+	if (options.algorithms && !options.algorithms.includes(resolved.name)) {
 		return failDecode("The algorithm is not in the allowlist.");
 	}
 
@@ -185,6 +196,7 @@ export function decode(
 	// disagrees with the key kind. This blocks the classic RS256→HS256
 	// confusion attack where an attacker re-signs a token with HMAC
 	// using the server's RSA public key as the secret.
+	const algorithm = resolved.spec;
 	if (!algorithmMatchesKey(algorithm, inferKeyKind(key))) {
 		return failDecode(
 			algorithm.type === "hmac"
@@ -206,17 +218,10 @@ export function decode(
 	};
 }
 
-function encodeValidations(
-	key: Key,
-	payload: unknown,
-	algorithm: string
-): string | null {
+function encodeValidations(key: Key, payload: unknown): string | null {
 	if (!key || payload == null) return "The key and payload are mandatory!";
 	if (isPlainObject(payload) && Object.keys(payload).length === 0) {
 		return "The payload is an empty object!";
-	}
-	if (!algorithms[algorithm as AlgorithmName]) {
-		return "The algorithm is not supported!";
 	}
 	return null;
 }

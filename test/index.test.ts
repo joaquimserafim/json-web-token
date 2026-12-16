@@ -1,8 +1,8 @@
-import { createHmac } from "node:crypto";
+import { createHmac, verify } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 import {
 	decode,
 	encode,
@@ -185,6 +185,135 @@ describe("decode", () => {
 		const tampered = [numericAlgHeader, parts[1], parts[2]].join(".");
 		const { error } = decode(secret, tampered);
 		expect(error?.message).toBe("The algorithm is not supported!");
+	});
+});
+
+function tokenWithAlgorithm(alg: unknown): string {
+	const header = Buffer.from(JSON.stringify({ alg })).toString("base64url");
+	const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
+	return `${header}.${body}.signature`;
+}
+
+function expectUnsupported(result: {
+	error: JWTError | null;
+	value: unknown;
+}): void {
+	expect(result.error).toBeInstanceOf(JWTError);
+	expect(result.error?.message).toBe("The algorithm is not supported!");
+	expect(result.value).toBeNull();
+}
+
+describe.each([
+	{ family: "secret", signingKey: secret, verificationKey: secret },
+	{ family: "PEM", signingKey: pem, verificationKey: crt },
+])("algorithm resolution with a $family key", ({
+	signingKey,
+	verificationKey,
+}) => {
+	describe.each(
+		Object.getOwnPropertyNames(Object.prototype)
+	)("inherited algorithm %s", (alg) => {
+		const token = tokenWithAlgorithm(alg);
+
+		it("encode rejects the inherited name", () => {
+			expectUnsupported(encode(signingKey, payload, alg));
+		});
+
+		it("decode rejects it without an allowlist", () => {
+			expectUnsupported(decode(verificationKey, token));
+		});
+
+		it("decode rejects it before an RS256-only allowlist", () => {
+			expectUnsupported(
+				decode(verificationKey, token, {
+					algorithms: ["RS256"],
+				})
+			);
+		});
+
+		it("decode rejects it even when explicitly allowed", () => {
+			expectUnsupported(
+				decode(verificationKey, token, {
+					algorithms: ["RS256", alg],
+				})
+			);
+		});
+	});
+});
+
+describe("algorithm validation order", () => {
+	it("rejects non-string algorithms without coercing them to HS256", () => {
+		const alg = ["HS256"];
+		expectUnsupported(encode(secret, payload, alg as unknown as string));
+		expectUnsupported(decode(secret, tokenWithAlgorithm(alg)));
+	});
+
+	it("checks mandatory inputs before unsupported algorithms", () => {
+		expect(encode(secret, null, "constructor").error?.message).toBe(
+			"The key and payload are mandatory!"
+		);
+		expect(
+			decode("", tokenWithAlgorithm("constructor")).error?.message
+		).toBe("The key and token are mandatory!");
+	});
+});
+
+function inspectToken(
+	token: string | null,
+	alg: string
+): { token: string; input: string; signature: string } {
+	assert(token);
+	const [header, body, signature] = token.split(".");
+	assert(header && body && signature);
+	const decoded = JSON.parse(Buffer.from(header, "base64url").toString());
+	expect(decoded).toEqual({ typ: "JWT", alg });
+	return { token, input: `${header}.${body}`, signature };
+}
+
+describe("supported algorithm signatures", () => {
+	it.each([
+		["HS256", "sha256"],
+		["HS384", "sha384"],
+		["HS512", "sha512"],
+	])("verifies %s independently with string and binary secrets", (alg, hash) => {
+		for (const key of [secret, Buffer.from([0, 0xff, 1, 2])]) {
+			const { token, input, signature } = inspectToken(
+				encode(key, payload, alg).value,
+				alg
+			);
+			expect(signature).toBe(
+				createHmac(hash, key).update(input).digest("base64url")
+			);
+			expect(decode(key, token)).toMatchObject({
+				error: null,
+				value: payload,
+			});
+		}
+	});
+
+	it("defaults to HS256", () => {
+		expect(encode(secret, payload)).toEqual(
+			encode(secret, payload, "HS256")
+		);
+	});
+
+	it("verifies RS256 independently with the certificate", () => {
+		const { token, input, signature } = inspectToken(
+			encode(pem, payload, "RS256").value,
+			"RS256"
+		);
+		expect(
+			verify(
+				"RSA-SHA256",
+				Buffer.from(input),
+				crt,
+				Buffer.from(signature, "base64url")
+			)
+		).toBe(true);
+		expect(decode(crt, token)).toMatchObject({
+			error: null,
+			value: payload,
+		});
 	});
 });
 
