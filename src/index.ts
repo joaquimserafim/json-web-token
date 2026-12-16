@@ -22,8 +22,11 @@
 
 import {
 	createHmac,
+	createPrivateKey,
+	createPublicKey,
 	createSign,
 	createVerify,
+	type KeyObject,
 	timingSafeEqual,
 } from "node:crypto";
 
@@ -85,19 +88,15 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 type KeyKind = "asymmetric" | "secret";
 
 /**
- * Classify a key as asymmetric (PEM-encoded RSA/EC/Ed key material) or
- * a plain HMAC secret. The classifier is conservative: anything that
- * doesn't start with a PEM banner is treated as a secret.
- *
- * This is the root of the CVE-2023-48238 fix — we use the result to
- * refuse the HMAC verify path when the caller passed an asymmetric
- * key (which is what the algorithm-confusion attack exploits).
+ * Reserve even incomplete PEM markers at the start of a CR/LF-delimited
+ * line. Allow trimStart whitespace without scanning across line breaks.
+ * Inspect UTF-8 text only for classification. Crypto gets the original key.
  */
 function inferKeyKind(key: Key): KeyKind {
-	const head = Buffer.isBuffer(key)
-		? key.subarray(0, 11).toString("ascii")
-		: key.trimStart().slice(0, 11);
-	return head === "-----BEGIN " ? "asymmetric" : "secret";
+	const text = Buffer.isBuffer(key) ? key.toString("utf8") : key;
+	return /(?:^|[\r\n])[^\S\r\n]*-----BEGIN /u.test(text)
+		? "asymmetric"
+		: "secret";
 }
 
 function resolveAlgorithm(
@@ -163,6 +162,7 @@ export function encode(
 	const payloadPart = encodeBase64Url(JSON.stringify(payload));
 	const signingInput = `${headerPart}.${payloadPart}`;
 	const signature = sign(algSpec, key, signingInput);
+	if (signature === null) return fail("Invalid PEM key!");
 	return { error: null, value: `${signingInput}.${signature}` };
 }
 
@@ -213,6 +213,7 @@ export function decode(
 		`${parts[0]}.${parts[1]}`,
 		parts[2] as string
 	);
+	if (ok === null) return failDecode("Invalid PEM key!");
 	return {
 		error: ok ? null : new JWTError("Invalid key!"),
 		value: payload,
@@ -234,11 +235,45 @@ function encodeValidations(key: Key, payload: unknown): string | null {
 	return null;
 }
 
-function sign(alg: AlgorithmSpec, key: Key, input: string): string {
-	if (alg.type === "hmac") {
-		return createHmac(alg.hash, key).update(input).digest("base64url");
+function hmac(hash: string, key: Key, input: string): string {
+	return createHmac(hash, key).update(input).digest("base64url");
+}
+
+function withPemKey<T>(
+	key: Key,
+	parse: (key: Key) => KeyObject,
+	operation: (key: KeyObject) => T
+): T | null {
+	let parsed: KeyObject;
+	try {
+		parsed = parse(key);
+	} catch {
+		return null;
 	}
-	return createSign(alg.hash).update(input).sign(key, "base64url");
+
+	try {
+		return operation(parsed);
+	} catch (error) {
+		// A parsed key can still prohibit signing or the requested digest.
+		if (
+			isPlainObject(error) &&
+			(error.code ===
+				"ERR_OSSL_EVP_OPERATION_NOT_SUPPORTED_FOR_THIS_KEYTYPE" ||
+				error.code === "ERR_OSSL_DIGEST_NOT_ALLOWED")
+		) {
+			return null;
+		}
+		throw error;
+	}
+}
+
+function sign(alg: AlgorithmSpec, key: Key, input: string): string | null {
+	if (alg.type === "hmac") return hmac(alg.hash, key, input);
+
+	const signer = createSign(alg.hash).update(input);
+	return withPemKey(key, createPrivateKey, (privateKey) =>
+		signer.sign(privateKey, "base64url")
+	);
 }
 
 function verify(
@@ -246,17 +281,18 @@ function verify(
 	key: Key,
 	input: string,
 	signature: string
-): boolean {
+): boolean | null {
 	if (alg.type === "hmac") {
-		const expected = sign(alg, key, input);
+		const expected = hmac(alg.hash, key, input);
 		const a = Buffer.from(expected, "utf8");
 		const b = Buffer.from(signature, "utf8");
 		if (a.length !== b.length) return false;
 		return timingSafeEqual(a, b);
 	}
-	return createVerify(alg.hash)
-		.update(input)
-		.verify(key, signature, "base64url");
+	const verifier = createVerify(alg.hash).update(input);
+	return withPemKey(key, createPublicKey, (publicKey) =>
+		verifier.verify(publicKey, signature, "base64url")
+	);
 }
 
 function encodeBase64Url(input: string): string {

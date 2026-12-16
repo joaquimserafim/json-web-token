@@ -1,8 +1,17 @@
-import { createHmac, verify } from "node:crypto";
+import {
+	createHmac,
+	createPrivateKey,
+	createPublicKey,
+	generateKeyPairSync,
+	Sign,
+	sign,
+	Verify,
+	verify,
+} from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { assert, describe, expect, it } from "vitest";
+import { assert, describe, expect, it, vi } from "vitest";
 import {
 	decode,
 	encode,
@@ -457,5 +466,306 @@ describe("HMAC verification is timing-safe", () => {
 		].join(".");
 		const { error } = decode(secret, tampered);
 		expect(error?.message).toBe("Invalid key!");
+	});
+});
+
+const publicPem = createPublicKey(pem)
+	.export({ type: "spki", format: "pem" })
+	.toString();
+const rsaHeader = { typ: "JWT", alg: "RS256" };
+const rsaInput = [rsaHeader, payload]
+	.map((part) => Buffer.from(JSON.stringify(part)).toString("base64url"))
+	.join(".");
+const rsaSignature = sign("RSA-SHA256", Buffer.from(rsaInput), pem);
+const rsaToken = [rsaInput, rsaSignature.toString("base64url")].join(".");
+const rsaOnly = { algorithms: ["RS256"] };
+
+function keyForms([name, text]: readonly [string, string]): {
+	name: string;
+	form: string;
+	key: string | Buffer;
+}[] {
+	return [
+		{ name, form: "string", key: text },
+		{ name, form: "Buffer", key: Buffer.from(text) },
+	];
+}
+
+function expectRejected(
+	result: { error: JWTError | null; value: unknown },
+	message: string
+): void {
+	expect(result.error).toBeInstanceOf(JWTError);
+	expect(result.error?.message).toBe(message);
+	expect(result.value).toBeNull();
+	expect(result).not.toHaveProperty("header");
+}
+
+const hmacAlgorithms = ["HS256", "HS384", "HS512"];
+
+function testHmacRejection(key: string | Buffer): void {
+	it.each(hmacAlgorithms)("rejects %s signing", (alg) => {
+		expectRejected(
+			encode(key, payload, alg),
+			"Algorithm/key mismatch: HMAC algorithm requires a plain secret, not an asymmetric key."
+		);
+	});
+
+	it.each(hmacAlgorithms)("rejects %s verification", (alg) => {
+		const { value: token } = encode(secret, payload, alg);
+		assert(token);
+		const options = { algorithms: [alg] };
+		expect(decode(secret, token, options)).toMatchObject({
+			error: null,
+			value: payload,
+		});
+		expectRejected(
+			decode(key, token, options),
+			"Algorithm/key mismatch: refusing to verify an HMAC signature with an asymmetric key."
+		);
+	});
+}
+
+const validPemCases = [
+	{ role: "private key", canonical: pem },
+	{ role: "public key", canonical: publicPem },
+	{ role: "certificate", canonical: crt },
+].flatMap(({ role, canonical }) =>
+	(
+		[
+			["canonical", canonical],
+			["CRLF", canonical.replace(/\r?\n/g, "\r\n")],
+			["blank line", `\n${canonical}`],
+			["explanatory line", `Key follows\n${canonical}`],
+		] as const
+	)
+		.flatMap(keyForms)
+		.map((entry) => ({ role, canonical, ...entry }))
+);
+
+describe.each(validPemCases)("valid PEM $role / $name / $form", ({
+	role,
+	canonical,
+	key,
+}) => {
+	it("accepts the equivalent key for RS256", () => {
+		if (role === "private key") {
+			expect(
+				createPrivateKey(key).equals(createPrivateKey(canonical))
+			).toBe(true);
+			const result = encode(key, payload, "RS256");
+			expect(result.error).toBeNull();
+			const { input, signature } = inspectToken(result.value, "RS256");
+			expect(input).toBe(rsaInput);
+			expect(
+				verify(
+					"RSA-SHA256",
+					Buffer.from(input),
+					publicPem,
+					Buffer.from(signature, "base64url")
+				)
+			).toBe(true);
+		} else {
+			expect(
+				createPublicKey(key).equals(createPublicKey(canonical))
+			).toBe(true);
+			for (const options of [undefined, rsaOnly]) {
+				expect(decode(key, rsaToken, options)).toEqual({
+					error: null,
+					value: payload,
+					header: rsaHeader,
+				});
+			}
+		}
+	});
+
+	testHmacRejection(key);
+});
+
+const incompletePem = "-----BEGIN ";
+const malformedPem =
+	"-----BEGIN PRIVATE KEY-----\nbad\n-----END PRIVATE KEY-----";
+const unusablePemCases = (
+	[
+		["incomplete", incompletePem],
+		["malformed", malformedPem],
+		["indented", ` \t${incompletePem}`],
+		["Unicode whitespace", `\u2003${incompletePem}`],
+		["BOM", `\uFEFF${incompletePem}`],
+		["text and LF", `note\n \t${incompletePem}`],
+		["text and CRLF", `note\r\n\u2003${incompletePem}`],
+		["text and CR", `note\r\uFEFF ${incompletePem}`],
+		["malformed after text", `note\n${malformedPem}`],
+	] as const
+).flatMap(keyForms);
+
+describe.each(unusablePemCases)("reserved PEM $name / $form", ({ key }) => {
+	testHmacRejection(key);
+
+	it("reports unusable PEM for RS256 signing", () => {
+		expectRejected(encode(key, payload, "RS256"), "Invalid PEM key!");
+	});
+
+	it("reports unusable PEM for allowed RS256 verification", () => {
+		expectRejected(decode(key, rsaToken, rsaOnly), "Invalid PEM key!");
+	});
+});
+
+describe("RS256 key operations", () => {
+	it("reports a parsed PEM key that cannot sign or verify", () => {
+		const { privateKey, publicKey } = generateKeyPairSync("x25519", {
+			privateKeyEncoding: { type: "pkcs8", format: "pem" },
+			publicKeyEncoding: { type: "spki", format: "pem" },
+		});
+		expectRejected(
+			encode(privateKey, payload, "RS256"),
+			"Invalid PEM key!"
+		);
+		expectRejected(
+			decode(publicKey, rsaToken, rsaOnly),
+			"Invalid PEM key!"
+		);
+	});
+
+	it("propagates an unrelated signing error with a valid private key", () => {
+		const issue = () => encode(pem, payload, "RS256");
+		expect(issue()).toEqual({ error: null, value: rsaToken });
+
+		const failure = new Error("Internal signing error");
+		const spy = vi
+			.spyOn(Sign.prototype, "sign")
+			.mockImplementationOnce(() => {
+				throw failure;
+			});
+		try {
+			expect(issue).toThrow(
+				expect.toSatisfy((error) => error === failure)
+			);
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
+	it("propagates an unrelated verification error with a valid public key", () => {
+		const check = () => decode(publicPem, rsaToken, rsaOnly);
+		expect(check()).toEqual({
+			error: null,
+			value: payload,
+			header: rsaHeader,
+		});
+
+		const failure = new Error("Internal verification error");
+		const spy = vi
+			.spyOn(Verify.prototype, "verify")
+			.mockImplementationOnce(() => {
+				throw failure;
+			});
+		try {
+			expect(check).toThrow(
+				expect.toSatisfy((error) => error === failure)
+			);
+		} finally {
+			spy.mockRestore();
+		}
+	});
+});
+
+describe("PEM validation order", () => {
+	it("checks mandatory and empty payloads before signing", () => {
+		expectRejected(
+			encode(malformedPem, null, "RS256"),
+			"The key and payload are mandatory!"
+		);
+		expectRejected(
+			encode(malformedPem, {}, "RS256"),
+			"The payload is an empty object!"
+		);
+	});
+
+	it("checks token presence and shape before verification", () => {
+		expectRejected(
+			decode(malformedPem, ""),
+			"The key and token are mandatory!"
+		);
+		expectRejected(
+			decode(malformedPem, "only.two"),
+			"The JWT should consist of three parts!"
+		);
+	});
+
+	it("checks algorithm support and the allowlist before the key", () => {
+		expectRejected(
+			encode(malformedPem, payload, "none"),
+			"The algorithm is not supported!"
+		);
+		expectRejected(
+			decode(malformedPem, tokenWithAlgorithm("none")),
+			"The algorithm is not supported!"
+		);
+		expectRejected(
+			decode(malformedPem, rsaToken, { algorithms: ["HS256"] }),
+			"The algorithm is not in the allowlist."
+		);
+	});
+
+	it("rejects a public key for signing without exposing parser errors", () => {
+		expectRejected(encode(publicPem, payload, "RS256"), "Invalid PEM key!");
+	});
+
+	it("retains unverified data only for a bad RS256 signature with a usable key", () => {
+		expect(decode(publicPem, rsaToken, rsaOnly)).toEqual({
+			error: null,
+			value: payload,
+			header: rsaHeader,
+		});
+		const changed = Buffer.from(rsaSignature);
+		changed.reverse();
+		const token = [rsaInput, changed.toString("base64url")].join(".");
+		const result = decode(publicPem, token, rsaOnly);
+		expect(result.error).toBeInstanceOf(JWTError);
+		expect(result.error?.message).toBe("Invalid key!");
+		expect(result.header).toEqual(rsaHeader);
+		expect(result.value).toEqual(payload);
+	});
+});
+
+const secretCases = (
+	[
+		["whitespace", " \t\n "],
+		["embedded zero", "a\0b"],
+		["mid-line marker", "data -----BEGIN SECRET"],
+		["Unicode separator after text", "data\u2028-----BEGIN SECRET"],
+		["lowercase marker", "-----begin SECRET"],
+		["non-space delimiter", "-----BEGIN\tSECRET"],
+	] as const
+).flatMap(keyForms);
+
+describe.each([
+	...secretCases,
+	{ name: "non-UTF-8", form: "Buffer", key: Buffer.from([0xff, 0, 0x80]) },
+	{
+		name: "high-bit marker",
+		form: "Buffer",
+		key: Buffer.from(
+			Array.from(Buffer.from(incompletePem), (byte) => byte | 0x80)
+		),
+	},
+])("HMAC secret $name / $form", ({ key }) => {
+	it.each(hmacAlgorithms)("preserves every byte for %s", (alg) => {
+		const original = Buffer.from(key);
+		const { token, input, signature } = inspectToken(
+			encode(key, payload, alg).value,
+			alg
+		);
+		expect(signature).toBe(
+			createHmac(`sha${alg.slice(2)}`, original)
+				.update(input)
+				.digest("base64url")
+		);
+		expect(decode(key, token)).toMatchObject({
+			error: null,
+			value: payload,
+		});
+		expect(Buffer.from(key)).toEqual(original);
 	});
 });

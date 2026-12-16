@@ -109,16 +109,26 @@ class    JWTError extends Error { }
 
 - **Algorithm selection.** Pin the expected algorithm for each key with
   `decode`'s `algorithms` option. Both entry points reject `none` and unknown
-  algorithm names. The library uses a PEM prefix to check the key family.
+  algorithm names.
 - **RSA.** Use an RSA key of [at least 2048 bits](https://www.rfc-editor.org/rfc/rfc7518.html#section-3.3) for RS256. Sign with the
-  private key and verify with the public key or certificate. Supply the PEM
-  with the `-----BEGIN` line first and set `algorithms: ["RS256"]`.
+  private key and verify with the public key or certificate. Set
+  `algorithms: ["RS256"]`.
+- **PEM detection.** For strings and Buffers, the library reserves the
+  case-sensitive bytes `-----BEGIN` followed by an ASCII space at the start
+  of the key or after LF, CRLF or CR. A line may start with JavaScript
+  `trimStart()` whitespace, including a byte order mark. A marker after
+  other text on the same line does not count. Even an incomplete marker
+  reserves the key for asymmetric operations. Node receives the original
+  bytes and must be able to use them for the requested operation.
 - **HMAC.** Use a randomly generated secret of at least 32 bytes for HS256,
   48 bytes for HS384 or 64 bytes for HS512. These are [JWA key requirements](https://www.rfc-editor.org/rfc/rfc7518.html#section-3.2).
   Your application must enforce key strength. The library checks for empty
-  keys and compares HMAC signatures using `crypto.timingSafeEqual`.
+  keys and compares HMAC signatures using `crypto.timingSafeEqual`. If your
+  secret matches the PEM rule, rotate it and reissue affected tokens.
 - **Verification failures.** Discard both `value` and `header` on error.
-  A failed signature check can still return unverified data.
+  A key-family mismatch or `Invalid PEM key!` returns a null value and no
+  header. A failed signature check (`Invalid key!`) can still return
+  unverified data.
 - **Claims.** Check the payload shape and validate required claims such as
   `exp`, `nbf`, `iss` and `aud` in your application. JWT timestamps use
   [seconds since the Unix epoch](https://www.rfc-editor.org/rfc/rfc7519.html#section-2).
