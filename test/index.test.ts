@@ -611,6 +611,115 @@ describe.each(unusablePemCases)("reserved PEM $name / $form", ({ key }) => {
 	});
 });
 
+describe("RS256 RSA encodings", () => {
+	const { privateKey, publicKey } = generateKeyPairSync("rsa", {
+		modulusLength: 2048,
+	});
+	const input = Buffer.from(rsaInput);
+	const signature = sign("RSA-SHA256", input, privateKey);
+	const token = `${rsaInput}.${signature.toString("base64url")}`;
+	const privateForms = (["pkcs1", "pkcs8"] as const).flatMap((type) =>
+		keyForms([type, privateKey.export({ type, format: "pem" }).toString()])
+	);
+	const publicForms = (["pkcs1", "spki"] as const).flatMap((type) =>
+		keyForms([type, publicKey.export({ type, format: "pem" }).toString()])
+	);
+
+	it.each(privateForms)("signs with a $name $form", ({ key }) => {
+		expect(createPrivateKey(key).asymmetricKeyType).toBe("rsa");
+		const result = encode(key, payload, "RS256");
+		expect(result.error).toBeNull();
+		const issued = inspectToken(result.value, "RS256");
+		expect(issued.input).toBe(rsaInput);
+		expect(
+			verify(
+				"RSA-SHA256",
+				input,
+				publicKey,
+				Buffer.from(issued.signature, "base64url")
+			)
+		).toBe(true);
+	});
+
+	it.each([
+		...publicForms,
+		...privateForms.map((entry) => ({
+			...entry,
+			name: `derived from private ${entry.name}`,
+		})),
+	])("verifies an independent signature with $name $form", ({ key }) => {
+		expect(createPublicKey(key).asymmetricKeyType).toBe("rsa");
+		for (const options of [undefined, rsaOnly]) {
+			expect(decode(key, token, options)).toEqual({
+				error: null,
+				value: payload,
+				header: rsaHeader,
+			});
+		}
+	});
+});
+
+describe.each([
+	{
+		type: "ec",
+		pair: generateKeyPairSync("ec", { namedCurve: "prime256v1" }),
+	},
+	{
+		type: "rsa-pss",
+		pair: generateKeyPairSync("rsa-pss", { modulusLength: 2048 }),
+	},
+	{ type: "x25519", pair: generateKeyPairSync("x25519") },
+])("RS256 incompatible key type $type", ({ type, pair }) => {
+	const privateKey = pair.privateKey.export({ type: "pkcs8", format: "pem" });
+	const publicKey = pair.publicKey.export({ type: "spki", format: "pem" });
+
+	it.each(
+		keyForms(["private", privateKey.toString()])
+	)("rejects a $form before signing", ({ key }) => {
+		expect(createPrivateKey(key).asymmetricKeyType).toBe(type);
+		const spy = vi.spyOn(Sign.prototype, "sign");
+		try {
+			expect(encode(pem, payload, "RS256")).toEqual({
+				error: null,
+				value: rsaToken,
+			});
+			expect(spy).toHaveBeenCalledOnce();
+			spy.mockClear();
+			const result = encode(key, payload, "RS256");
+			expect.soft(spy.mock.calls.length).toBe(0);
+			expectRejected(result, "Invalid PEM key!");
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
+	describe.each([
+		{ mode: "default", options: undefined },
+		{ mode: "RS256 only", options: rsaOnly },
+	])("$mode", ({ options }) => {
+		it.each(
+			keyForms(["public", publicKey.toString()])
+		)("rejects a $form before verification", ({ key }) => {
+			expect(createPublicKey(key).asymmetricKeyType).toBe(type);
+			const spy = vi.spyOn(Verify.prototype, "verify");
+			try {
+				expect(decode(publicPem, rsaToken, options)).toEqual({
+					error: null,
+					value: payload,
+					header: rsaHeader,
+				});
+				expect(spy).toHaveBeenCalledOnce();
+				spy.mockClear();
+				const result = decode(key, rsaToken, options);
+				expect.soft(spy.mock.calls.length).toBe(0);
+				expectRejected(result, "Invalid PEM key!");
+			} finally {
+				spy.mockRestore();
+			}
+		});
+	});
+});
+
 describe("RS256 key operations", () => {
 	it("reports a parsed PEM key that cannot sign or verify", () => {
 		const { privateKey, publicKey } = generateKeyPairSync("x25519", {

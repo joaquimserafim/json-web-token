@@ -251,20 +251,9 @@ function withPemKey<T>(
 		return null;
 	}
 
-	try {
-		return operation(parsed);
-	} catch (error) {
-		// A parsed key can still prohibit signing or the requested digest.
-		if (
-			isPlainObject(error) &&
-			(error.code ===
-				"ERR_OSSL_EVP_OPERATION_NOT_SUPPORTED_FOR_THIS_KEYTYPE" ||
-				error.code === "ERR_OSSL_DIGEST_NOT_ALLOWED")
-		) {
-			return null;
-		}
-		throw error;
-	}
+	// RS256 requires PKCS#1 v1.5 signatures, which RSA-PSS-only keys forbid.
+	if (parsed.asymmetricKeyType !== "rsa") return null;
+	return operation(parsed);
 }
 
 function sign(alg: AlgorithmSpec, key: Key, input: string): string | null {

@@ -110,9 +110,13 @@ class    JWTError extends Error { }
 - **Algorithm selection.** Pin the expected algorithm for each key with
   `decode`'s `algorithms` option. Both entry points reject `none` and unknown
   algorithm names.
-- **RSA.** Use an RSA key of [at least 2048 bits](https://www.rfc-editor.org/rfc/rfc7518.html#section-3.3) for RS256. Sign with the
-  private key and verify with the public key or certificate. Set
-  `algorithms: ["RS256"]`.
+- **RSA.** [RS256](https://www.rfc-editor.org/rfc/rfc7518.html#section-3.3)
+  requires an RSA key that supports PKCS#1 v1.5 signatures. Use at least
+  2048 bits. Sign with the private key and verify with the public key or
+  certificate. Set `algorithms: ["RS256"]`.
+  Signing and verification now reject RSA-PSS-only keys and non-RSA keys
+  such as EC with `Invalid PEM key!`. If you used these keys with RS256,
+  switch to a compatible RSA key pair and reissue affected tokens.
 - **PEM detection.** For strings and Buffers, the library reserves the
   case-sensitive bytes `-----BEGIN` followed by an ASCII space at the start
   of the key or after LF, CRLF or CR. A line may start with JavaScript
