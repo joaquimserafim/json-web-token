@@ -186,7 +186,11 @@ export function encode(
 	const headerJson = serializeHeader(header, resolved.name);
 	if (headerJson === null) return fail("Unsupported JOSE header!");
 	const headerPart = encodeBase64Url(headerJson);
-	const payloadPart = encodeBase64Url(JSON.stringify(payload));
+	const payloadJson = JSON.stringify(payload);
+	if (payloadJson === undefined) {
+		return fail("The payload is not JSON serializable!");
+	}
+	const payloadPart = encodeBase64Url(payloadJson);
 	const signingInput = `${headerPart}.${payloadPart}`;
 	const signature = sign(algSpec, key, signingInput);
 	if (signature === null) return fail("Invalid PEM key!");

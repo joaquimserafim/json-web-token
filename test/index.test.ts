@@ -1483,3 +1483,189 @@ describe("protected header precedence", () => {
 		expectRejected(decode(malformedPem, token, rsaOnly), unsupportedHeader);
 	});
 });
+
+const serializationError = "The payload is not JSON serializable!";
+
+describe.each([
+	{ alg: "HS256", key: secret },
+	{ alg: "RS256", key: pem },
+])("payload serialization $alg", ({ alg, key }) => {
+	function expectSigned(data: unknown, json: string): void {
+		const result = encode(key, data, alg);
+		expect(result.error).toBeNull();
+		const { input, signature } = inspectToken(result.value, alg);
+		expect(input.split(".")[1]).toBe(
+			Buffer.from(json).toString("base64url")
+		);
+		const bytes = Buffer.from(signature, "base64url");
+		if (alg === "HS256") {
+			const expected = createHmac("sha256", secret)
+				.update(input)
+				.digest();
+			expect(bytes.equals(expected)).toBe(true);
+		} else {
+			expect(verify("RSA-SHA256", Buffer.from(input), crt, bytes)).toBe(
+				true
+			);
+		}
+	}
+
+	describe.each([
+		{ form: "direct", wrapped: false },
+		{ form: "wrapped", wrapped: true },
+	])("$form", ({ wrapped }) => {
+		function data(value: unknown): unknown {
+			return wrapped ? { payload: value } : value;
+		}
+
+		it.each([
+			{ name: "function", value: () => 1 },
+			{ name: "symbol", value: Symbol("payload") },
+			{
+				name: "undefined from toJSON",
+				value: { toJSON: vi.fn(() => undefined) },
+			},
+		])("rejects $name without signing", ({ value }) => {
+			const spy =
+				alg === "HS256"
+					? vi.spyOn(Hmac.prototype, "digest")
+					: vi.spyOn(Sign.prototype, "sign");
+			try {
+				expect(encode(key, data("control"), alg).error).toBeNull();
+				expect(spy).toHaveBeenCalledOnce();
+				spy.mockClear();
+				const result = encode(key, data(value), alg);
+				expectRejected(result, serializationError);
+				expect(spy).not.toHaveBeenCalled();
+				if (typeof value === "object") {
+					expect(value.toJSON).toHaveBeenCalledOnce();
+				}
+			} finally {
+				spy.mockRestore();
+			}
+		});
+
+		const shared = { id: 1 };
+		it.each([
+			{ name: "string", value: "hello", json: '"hello"' },
+			{ name: "empty string", value: "", json: '""' },
+			{ name: "boolean", value: false, json: "false" },
+			{ name: "number", value: 0, json: "0" },
+			{ name: "non-finite number", value: Number.NaN, json: "null" },
+			{
+				name: "array",
+				value: [undefined, Infinity, Symbol("item"), () => 1],
+				json: "[null,null,null,null]",
+			},
+			{
+				name: "nested omissions",
+				value: {
+					a: { b: 1, c: undefined, d: () => 1, e: Symbol("field") },
+				},
+				json: '{"a":{"b":1}}',
+			},
+			{
+				name: "repeated reference",
+				value: [shared, shared],
+				json: '[{"id":1},{"id":1}]',
+			},
+		])("signs the exact JSON for $name", ({ value, json }) => {
+			expectSigned(data(value), json);
+		});
+
+		it("uses the result of one successful toJSON call", () => {
+			const toJSON = vi.fn(() => null);
+			expectSigned(data({ toJSON }), "null");
+			expect(toJSON).toHaveBeenCalledOnce();
+		});
+
+		const cycle: Record<string, unknown> = {};
+		cycle.self = cycle;
+		it.each([
+			{ name: "cycle", value: cycle },
+			{ name: "BigInt", value: 1n },
+		])("preserves native TypeError for $name", ({ value }) => {
+			expect(() => JSON.stringify(value)).toThrow(TypeError);
+			expect(() => encode(key, data(value), alg)).toThrow(TypeError);
+		});
+
+		it.each([
+			{ name: "getter", failure: new Error("getter failed") },
+			{ name: "toJSON", failure: new TypeError("hook failed") },
+		])("propagates the original $name exception once", ({
+			name,
+			failure,
+		}) => {
+			const hook = vi.fn(() => {
+				throw failure;
+			});
+			const withGetter = {
+				get field() {
+					return hook();
+				},
+			};
+			const value = name === "getter" ? withGetter : { toJSON: hook };
+			expect(() => encode(key, data(value), alg)).toThrow(
+				expect.toSatisfy((error) => error === failure)
+			);
+			expect(hook).toHaveBeenCalledOnce();
+		});
+	});
+
+	it("keeps null payload properties and unwraps only once", () => {
+		expectSigned({ payload: null }, '{"payload":null}');
+		expectSigned({ payload: { payload: false } }, '{"payload":false}');
+	});
+});
+
+describe("payload serialization precedence", () => {
+	it("preserves missing and empty payload errors", () => {
+		for (const value of [undefined, null]) {
+			expectRejected(
+				encode(secret, value),
+				"The key and payload are mandatory!"
+			);
+		}
+		expectRejected(
+			encode(secret, { payload: {} }),
+			"The payload is an empty object!"
+		);
+	});
+
+	it("checks inputs, algorithm, key family and header before serialization", () => {
+		const toJSON = vi.fn(() => undefined);
+		const value = { toJSON };
+		expectRejected(encode("", value), "The key and payload are mandatory!");
+		expectRejected(
+			encode(secret, value, "none"),
+			"The algorithm is not supported!"
+		);
+		expectRejected(
+			encode(secret, value, "RS256"),
+			"Algorithm/key mismatch: asymmetric algorithm requires a PEM-encoded key, not a plain secret."
+		);
+		expectRejected(
+			encode(secret, { header: { b64: true }, payload: value }),
+			unsupportedHeader
+		);
+		expect(toJSON).not.toHaveBeenCalled();
+	});
+
+	it("checks the serialization result before parsing PEM", () => {
+		const toJSON = vi.fn(() => undefined);
+		expectRejected(
+			encode(malformedPem, { toJSON }, "RS256"),
+			serializationError
+		);
+		expect(toJSON).toHaveBeenCalledOnce();
+	});
+
+	it("reaches PEM parsing after successful serialization", () => {
+		const toJSON = vi.fn(() => "control");
+		expectRejected(
+			encode(malformedPem, { toJSON }, "RS256"),
+			"Invalid PEM key!"
+		);
+		expect(toJSON).toHaveBeenCalledOnce();
+	});
+});
