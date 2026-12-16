@@ -1,41 +1,28 @@
-# Security Policy for json-web-token
+# Security policy
 
-## Supported Versions
+## Supported versions
 
-We actively address security vulnerabilities for the following versions of `json-web-token`:
+Only `json-web-token` **4.x** receives security fixes. Earlier major versions
+are end of life. Upgrade to the latest 4.x release to receive security updates.
 
-| Version | Supported          |
-| ------- | ------------------ |
-| 3.x.x   | :white_check_mark: |
+See the [security changelog](./CHANGELOG.md) for fixes and upgrade guidance.
 
-## Reporting a Vulnerability
+## Report a vulnerability
 
-We encourage the responsible disclosure of security vulnerabilities. If you have discovered a potential security issue in the `json-web-token` module, we prefer that you report it to us through a GitHub pull request.
+[Report a vulnerability privately on GitHub](https://github.com/joaquimserafim/json-web-token/security/advisories/new).
+Please keep the details out of public issues and pull requests.
 
-### How to Report a Security Vulnerability through a Pull Request:
+Include the following information so maintainers can assess the report.
 
-1. **Fork the Repository**: Create a fork of the `json-web-token` repository.
-2. **Create a New Branch**: Make your changes in a new branch in your fork.
-3. **Describe the Vulnerability**: In your pull request, provide a detailed description of the vulnerability. This should include:
-   - The version of `json-web-token` affected.
-   - A comprehensive description of the vulnerability.
-   - Steps to reproduce the issue or a code snippet, if possible.
-   - Possible impacts of the vulnerability.
-4. **Submit the Pull Request**: Submit the pull request to our repository for review.
+- The affected package version, Node.js version and operating system.
+- The relevant algorithm, key format and configuration.
+- Expected and observed behavior, a minimal reproduction and the potential impact.
 
-### Our Response Process:
+Use test data. Remove credentials, real tokens, key material and personal
+information before submitting the report.
 
-- We will review your pull request and may request additional details.
-- If the vulnerability is confirmed, we will work on a fix and merge your pull request.
-- We will keep you informed throughout the process.
+## Coordinated disclosure
 
-### Public Disclosure Timing:
-
-- We request that you do not disclose the vulnerability publicly until we have had the chance to review and address it.
-- Coordinated disclosure is vital to protect the community. We will work with you to determine the appropriate time for public disclosure.
-
-## Policy Updates
-
-This security policy is subject to change. We recommend users to periodically review this policy for any updates. Your contributions are vital in keeping `json-web-token` and the open-source community secure.
-
-Thank you for supporting the security of `json-web-token`.
+Maintainers will review the report privately and may request more information.
+For confirmed vulnerabilities, we will coordinate the fix and disclosure
+with the reporter. Please keep details private until coordinated disclosure.
