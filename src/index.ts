@@ -278,10 +278,14 @@ function verify(
 		if (a.length !== b.length) return false;
 		return timingSafeEqual(a, b);
 	}
-	const verifier = createVerify(alg.hash).update(input);
-	return withPemKey(key, createPublicKey, (publicKey) =>
-		verifier.verify(publicKey, signature, "base64url")
-	);
+	return withPemKey(key, createPublicKey, (publicKey) => {
+		// Node's decoder accepts multiple spellings of the same bytes.
+		const bytes = Buffer.from(signature, "base64url");
+		if (bytes.length === 0 || bytes.toString("base64url") !== signature) {
+			return false;
+		}
+		return createVerify(alg.hash).update(input).verify(publicKey, bytes);
+	});
 }
 
 function encodeBase64Url(input: string): string {

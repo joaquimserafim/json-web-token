@@ -720,6 +720,170 @@ describe.each([
 	});
 });
 
+describe("RS256 signature encoding", () => {
+	const { privateKey, publicKey } = generateKeyPairSync("rsa", {
+		modulusLength: 2048,
+	});
+	// Preserve the original JSON whitespace in the signed segments.
+	const input = [rsaHeader, payload]
+		.map((part) =>
+			Buffer.from(JSON.stringify(part, null, 2)).toString("base64url")
+		)
+		.join(".");
+	const controls = [
+		{
+			name: "generated public key",
+			key: publicKey.export({ type: "spki", format: "pem" }).toString(),
+			signingInput: input,
+			bytes: sign("RSA-SHA256", Buffer.from(input), privateKey),
+		},
+		{
+			name: "fixture certificate",
+			key: crt,
+			signingInput: rsaInput,
+			bytes: rsaSignature,
+		},
+	];
+
+	describe.each(controls)("$name", ({ name, key, signingInput, bytes }) => {
+		const canonical = bytes.toString("base64url");
+		const alphabet =
+			"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+		// Flip one unused bit in the final sextet for either signature length.
+		const last = alphabet.indexOf(canonical.slice(-1));
+		const equivalents = [
+			{
+				kind: "padding",
+				text: canonical.padEnd(
+					Math.ceil(canonical.length / 4) * 4,
+					"="
+				),
+			},
+			{ kind: "whitespace", text: `\t${canonical}\r\n` },
+			{ kind: "extra punctuation", text: `${canonical}!` },
+			{
+				kind: "unused bits",
+				text: canonical.slice(0, -1) + alphabet.charAt(last ^ 1),
+			},
+		];
+		// The fixed fixture contains both URL-specific characters.
+		if (bytes === rsaSignature) {
+			equivalents.push(
+				{
+					kind: "standard base64 plus",
+					text: canonical.replace("-", "+"),
+				},
+				{
+					kind: "standard base64 slash",
+					text: canonical.replace("_", "/"),
+				}
+			);
+		}
+
+		describe.each(keyForms([name, key]))("$form", ({ key }) => {
+			describe.each([
+				{ mode: "default", options: undefined },
+				{ mode: "RS256 only", options: rsaOnly },
+			])("$mode", ({ options }) => {
+				function expectInvalidSignature(text: string): void {
+					const token = `${signingInput}.${text}`;
+					expect(
+						token.slice(0, token.lastIndexOf(".")) === signingInput
+					).toBe(true);
+					const result = decode(key, token, options);
+					expect(result.error).toBeInstanceOf(JWTError);
+					expect(result.error?.message).toBe("Invalid key!");
+					expect(result.header).toEqual(rsaHeader);
+					expect(result.value).toEqual(payload);
+				}
+
+				it("verifies the independently signed original input", () => {
+					const spy = vi.spyOn(Verify.prototype, "verify");
+					try {
+						expect(
+							decode(key, `${signingInput}.${canonical}`, options)
+						).toEqual({
+							error: null,
+							header: rsaHeader,
+							value: payload,
+						});
+						expect(spy).toHaveBeenCalledOnce();
+					} finally {
+						spy.mockRestore();
+					}
+				});
+
+				it.each(equivalents)("rejects equivalent bytes with $kind", ({
+					text,
+				}) => {
+					expect(text === canonical).toBe(false);
+					expect(Buffer.from(text, "base64url").equals(bytes)).toBe(
+						true
+					);
+					expectInvalidSignature(text);
+				});
+
+				it("rejects invalid syntax with different decoded bytes", () => {
+					const text = `=${canonical}`;
+					expect(Buffer.from(text, "base64url").equals(bytes)).toBe(
+						false
+					);
+					expectInvalidSignature(text);
+				});
+
+				it("rejects an empty signature", () => {
+					expectInvalidSignature("");
+				});
+
+				it("rejects a canonical signature with one changed bit", () => {
+					const wrong = Buffer.from(bytes);
+					wrong.writeUInt8(wrong.readUInt8(0) ^ 1, 0);
+					expectInvalidSignature(wrong.toString("base64url"));
+				});
+			});
+		});
+	});
+
+	describe("precedence with a padded signature", () => {
+		const padded = `${rsaToken}=`;
+		const ec = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
+			.publicKey.export({ type: "spki", format: "pem" })
+			.toString();
+
+		it("checks algorithm support before the allowlist", () => {
+			const header = Buffer.from(
+				JSON.stringify({ alg: "none" })
+			).toString("base64url");
+			const unsupported = header + padded.slice(padded.indexOf("."));
+			expectRejected(
+				decode(crt, unsupported, rsaOnly),
+				"The algorithm is not supported!"
+			);
+		});
+
+		it("checks the allowlist before key family", () => {
+			expectRejected(
+				decode(secret, padded, { algorithms: ["HS256"] }),
+				"The algorithm is not in the allowlist."
+			);
+		});
+
+		it("checks key family before signature encoding", () => {
+			expectRejected(
+				decode(secret, padded, rsaOnly),
+				"Algorithm/key mismatch: refusing to verify an asymmetric signature with a plain secret."
+			);
+		});
+
+		it.each([
+			{ kind: "malformed", key: malformedPem },
+			{ kind: "incompatible", key: ec },
+		])("rejects a $kind PEM before signature encoding", ({ key }) => {
+			expectRejected(decode(key, padded, rsaOnly), "Invalid PEM key!");
+		});
+	});
+});
+
 describe("RS256 key operations", () => {
 	it("reports a parsed PEM key that cannot sign or verify", () => {
 		const { privateKey, publicKey } = generateKeyPairSync("x25519", {
