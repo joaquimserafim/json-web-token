@@ -188,6 +188,32 @@ describe("decode", () => {
 	});
 });
 
+describe.each([
+	{ name: "empty string", key: "" },
+	{ name: "zero-length Buffer", key: Buffer.alloc(0) },
+])("mandatory inputs with key type $name", ({ key }) => {
+	it("encode rejects the key with a nonempty payload", () => {
+		const { error, value } = encode(key, payload);
+		expect(error).toBeInstanceOf(JWTError);
+		expect(error?.message).toBe("The key and payload are mandatory!");
+		expect(value).toBeNull();
+	});
+
+	it("decode rejects the key with a known-good token", () => {
+		const { value: token } = encode(secret, payload);
+		assert(token);
+		expect(decode(secret, token)).toMatchObject({
+			error: null,
+			value: payload,
+		});
+
+		const { error, value } = decode(key, token);
+		expect(error).toBeInstanceOf(JWTError);
+		expect(error?.message).toBe("The key and token are mandatory!");
+		expect(value).toBeNull();
+	});
+});
+
 function tokenWithAlgorithm(alg: unknown): string {
 	const header = Buffer.from(JSON.stringify({ alg })).toString("base64url");
 	const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
