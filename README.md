@@ -6,10 +6,10 @@
 Sign and verify JSON Web Tokens (JWTs) on Node.js 18 or later. The library
 has zero runtime dependencies and a synchronous result-object API.
 
-**4.0.3 security update.** Both `encode` and `decode` now recognize PEM
-markers consistently in strings and Buffers, even after explanatory text.
-RS256 rejects RSA-PSS-only keys and non-RSA keys. Review the
-[4.0.3 upgrade notes](./CHANGELOG.md#upgrading-to-403) and
+**4.0.4 security update.** Check your issuers and verifiers for stricter
+RS256 signature encoding, key and token types, and protected header rules.
+Review the [upgrade guide](#upgrading-to-404), the
+[4.0.4 release notes](./CHANGELOG.md#404) and the
 [security policy](./SECURITY.md).
 
 ## Install
@@ -48,9 +48,9 @@ if (verifyError) throw verifyError;
 console.log(decoded, header);
 ```
 
-Check `error` before using the result. In a request handler, reject the
-request on failure. Verify the claims your application relies on before
-granting access.
+Check `error` before using the result. On any error, discard all returned
+data, including `value` and `header`. In a request handler, reject the request
+on failure. Verify the claims your application relies on before granting access.
 
 ### Custom headers
 
@@ -61,16 +61,41 @@ const { error: signError, value: customToken } = encode(signingKey, {
   header: { kid: "my-key-id" },
 }, "HS512");
 if (signError) throw signError;
+
+const verified = decode(signingKey, customToken, { algorithms: ["HS512"] });
+if (verified.error) throw verified.error;
 ```
 
-The library sets `typ` and `alg`. When you use the wrapper, put all claims
-inside `payload`. A non-null top-level `payload` selects this form even when
-you omit `header`.
+Put all claims inside `payload`. A top-level `payload` selects this wrapper
+form whenever its value is neither `null` nor `undefined`, even if you
+omit `header`.
+
+`encode` sets `typ: "JWT"` and the selected `alg` after merging custom
+fields. If a `toJSON` method replaces the header, the serialized result
+must still be a JSON object with both values intact. `decode` accepts a
+header without `typ`.
+
+Both functions reject any top-level `crit` or `b64` member in the serialized
+protected header, even `b64: true`, `false` or `null`. These names remain
+available in nested objects and payload claims.
+
+### Payload serialization
+
+After validation, `encode` serializes the selected payload once. If
+`JSON.stringify` returns JavaScript `undefined`, for example when a
+`toJSON` method returns `undefined`, the result contains a `JWTError`
+with the message `The payload is not JSON serializable!` and a null value.
+
+A `toJSON` method returning `null` produces valid JSON text `null`, which
+`encode` signs. Passing `null` directly as the data still fails the
+mandatory-input check. If serialization throws, the exception propagates.
+Handle exceptions from circular references, BigInt values, getters and
+custom `toJSON` methods as well as checking the returned `error`.
 
 ### Locking decode to a specific algorithm
 
-For an RS256 token, supply the issuer's RSA public key or certificate as
-`publicKey` and the received token as `rsaToken`.
+For an RS256 token, supply the issuer's PEM-encoded RSA public key or
+certificate as `publicKey` and the received token as `rsaToken`.
 
 ```js
 const result = decode(publicKey, rsaToken, { algorithms: ["RS256"] });
@@ -166,6 +191,27 @@ Choose one expected algorithm per key from trusted configuration and
 
 `HS256`, `HS384`, `HS512`, `RS256`.
 
+## Upgrading to 4.0.4
+
+1. **Check the issuer first.** For RS256, emit a nonempty signature segment
+   in canonical base64url without `=` padding, whitespace or standard base64
+   characters `+` and `/`. The new check applies only to the signature segment.
+   Reissue affected tokens at the issuer. Verifiers should reject failures
+   without rewriting the token or retrying verification.
+2. **Review [custom headers](#custom-headers).** Omit `b64: true` when using
+   standard encoded payloads. If you rely on critical extensions or unencoded
+   payloads, use a library that supports those features. Check that custom
+   serializers preserve the header defaults and produce
+   [valid payload JSON](#payload-serialization).
+3. **Check [key and token formats](#key-and-token-formats).** Pass token
+   text as a primitive string. If your transport supplies bytes, validate
+   the encoding and decode them to text before calling `decode`. Validate
+   key purpose separately, convert asymmetric keys to supported PEM or
+   reject the configuration, and keep HMAC secrets independent. Pin the
+   expected algorithm for each key from trusted configuration.
+
+See the [4.0.4 upgrade notes](./CHANGELOG.md#upgrading-to-404) for details.
+
 ## Upgrading to 4.0.3
 
 Check your keys against the [security notes](#security-notes). If an HMAC
@@ -173,7 +219,7 @@ secret matches the PEM pattern, rotate it across all issuers and verifiers.
 If you used an incompatible key with RS256, switch to an RSA key pair that
 supports PKCS#1 v1.5 signatures. In either case, reissue affected tokens.
 [Pin the expected algorithm](#locking-decode-to-a-specific-algorithm) for
-each key.
+each key. See the [4.0.3 upgrade notes](./CHANGELOG.md#upgrading-to-403).
 
 ## Upgrading to 4.0.2
 
@@ -188,8 +234,8 @@ TypeScript declarations.
 
 ## Size
 
-Each 4.0.3 runtime entry point is about 1.8 kB gzipped (1,833 bytes for
-ESM and 1,839 bytes for CommonJS). The npm package also includes source
+Each 4.0.4 runtime entry point is about 2.1 kB gzipped (2,084 bytes for
+ESM and 2,092 bytes for CommonJS). The npm package also includes source
 maps, type declarations and documentation.
 
 ## License

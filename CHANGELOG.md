@@ -1,5 +1,43 @@
 # Changelog
 
+## 4.0.4
+
+### Security and compatibility
+
+- `decode` now requires a nonempty, canonical, unpadded base64url signature
+  segment for RS256. With a valid RSA key, alternate encodings of the same
+  signature bytes return `Invalid key!`. Discard both `value` and `header`
+  on any error, even when they are present.
+- Both functions now enforce the documented key types at runtime. Keys must
+  be nonempty primitive strings or Node.js Buffers. Tokens passed to
+  `decode` must be nonempty primitive strings.
+- `encode` and `decode` reject top-level `crit` and `b64` in the protected
+  header with `Unsupported JOSE header!`, including explicit `b64: true`.
+  On signing, the serialized header must be a JSON object that retains
+  the selected `alg` and `typ: "JWT"`. On verification, `typ` remains optional.
+- If `JSON.stringify` returns JavaScript `undefined` for the selected payload,
+  `encode` returns a `JWTError` with the message
+  `The payload is not JSON serializable!` and a null value. JSON text
+  `null` remains valid. Exceptions thrown during serialization still propagate.
+
+### Upgrading to 4.0.4
+
+- Check issuers before updating verifiers. Emit canonical RS256 signatures
+  and omit redundant `b64: true`. Reissue affected tokens. If a protocol
+  requires critical extensions or unencoded payloads, use an implementation
+  that supports them. Never strip fields from a received token.
+- Migrate undocumented key containers using the
+  [key and token format guide](./README.md#key-and-token-formats).
+  A Buffer cannot establish key purpose. Validate and convert asymmetric
+  keys to supported PEM or reject the configuration. Use independent HMAC
+  secrets and pin each key's expected algorithm from trusted configuration.
+- Review custom `toJSON` methods and handle both returned errors and
+  [serialization exceptions](./README.md#payload-serialization).
+
+The synchronous API, algorithms and TypeScript declarations are unchanged.
+CI now enforces full coverage and checks the installed package through ESM
+and CommonJS on Node.js 18, 20, 22 and 24.
+
 ## 4.0.3
 
 ### Security
