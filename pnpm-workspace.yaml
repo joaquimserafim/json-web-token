@@ -1,3 +1,7 @@
 allowBuilds:
   "@biomejs/biome": true
   esbuild: true
+
+# tsup 8.5.1 requires esbuild ^0.27.0. The fix for GHSA-g7r4-m6w7-qqqr starts at 0.28.1.
+overrides:
+  "tsup@8.5.1>esbuild": "0.28.2"
