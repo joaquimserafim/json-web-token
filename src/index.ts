@@ -120,6 +120,31 @@ function isWrapper(value: unknown): value is PayloadWrapper {
 	return isPlainObject(value) && "payload" in value && value.payload != null;
 }
 
+function hasUnsupportedHeaderFields(header: Record<string, unknown>): boolean {
+	return Object.hasOwn(header, "crit") || Object.hasOwn(header, "b64");
+}
+
+function serializeHeader(
+	header: Record<string, unknown>,
+	algorithm: AlgorithmName
+): string | null {
+	// A toJSON hook can replace the merged header. Check exactly what we sign.
+	const json = JSON.stringify(header);
+	if (json === undefined) return null;
+	const wire: unknown = JSON.parse(json);
+	if (
+		!isPlainObject(wire) ||
+		!Object.hasOwn(wire, "alg") ||
+		wire.alg !== algorithm ||
+		!Object.hasOwn(wire, "typ") ||
+		wire.typ !== "JWT" ||
+		hasUnsupportedHeaderFields(wire)
+	) {
+		return null;
+	}
+	return json;
+}
+
 function fail(message: string): EncodeResult {
 	return { error: new JWTError(message), value: null };
 }
@@ -158,7 +183,9 @@ export function encode(
 		);
 	}
 
-	const headerPart = encodeBase64Url(JSON.stringify(header));
+	const headerJson = serializeHeader(header, resolved.name);
+	if (headerJson === null) return fail("Unsupported JOSE header!");
+	const headerPart = encodeBase64Url(headerJson);
 	const payloadPart = encodeBase64Url(JSON.stringify(payload));
 	const signingInput = `${headerPart}.${payloadPart}`;
 	const signature = sign(algSpec, key, signingInput);
@@ -209,6 +236,10 @@ export function decode(
 				? "Algorithm/key mismatch: refusing to verify an HMAC signature with an asymmetric key."
 				: "Algorithm/key mismatch: refusing to verify an asymmetric signature with a plain secret."
 		);
+	}
+
+	if (hasUnsupportedHeaderFields(header)) {
+		return failDecode("Unsupported JOSE header!");
 	}
 
 	const ok = verify(

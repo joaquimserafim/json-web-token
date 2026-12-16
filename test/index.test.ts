@@ -4,6 +4,7 @@ import {
 	createPublicKey,
 	createSecretKey,
 	generateKeyPairSync,
+	Hmac,
 	Sign,
 	sign,
 	Verify,
@@ -1202,5 +1203,283 @@ describe.each([
 			value: payload,
 		});
 		expect(Buffer.from(key)).toEqual(original);
+	});
+});
+
+const unsupportedHeader = "Unsupported JOSE header!";
+const reservedHeaders = [
+	{ name: "unknown extension", fields: { crit: ["ext"], ext: 1 } },
+	{ name: "empty list", fields: { crit: [] } },
+	{ name: "malformed list", fields: { crit: [42] } },
+	{ name: "registered name", fields: { crit: ["alg"] } },
+	{ name: "string crit", fields: { crit: "ext" } },
+	{ name: "null crit", fields: { crit: null } },
+	{ name: "false crit", fields: { crit: false } },
+	{ name: "true crit", fields: { crit: true } },
+	{ name: "true b64", fields: { b64: true } },
+	{ name: "false b64", fields: { b64: false } },
+	{ name: "null b64", fields: { b64: null } },
+	{ name: "nonboolean b64", fields: { b64: "true" } },
+	{ name: "critical true b64", fields: { crit: ["b64"], b64: true } },
+	{ name: "critical false b64", fields: { crit: ["b64"], b64: false } },
+];
+
+describe.each([
+	{ alg: "HS256", signingKey: secret, verificationKey: secret },
+	{ alg: "RS256", signingKey: pem, verificationKey: crt },
+])("protected header $alg", ({ alg, signingKey, verificationKey }) => {
+	const defaults = { typ: "JWT", alg };
+	const custom = { kid: "key-1", nested: { crit: ["ext"], b64: false } };
+	const claims = { sub: "control", crit: null, b64: true };
+	const pinned = { algorithms: [alg] };
+
+	function signed(header: unknown, indent?: number): string {
+		const input = [header, claims]
+			.map((part) =>
+				Buffer.from(JSON.stringify(part, null, indent)).toString(
+					"base64url"
+				)
+			)
+			.join(".");
+		const signature =
+			alg === "HS256"
+				? createHmac("sha256", secret).update(input).digest()
+				: sign("RSA-SHA256", Buffer.from(input), pem);
+		return [input, signature.toString("base64url")].join(".");
+	}
+
+	it("signs ordinary and nested fields and omits undefined members", () => {
+		const header = { ...custom, crit: undefined, b64: undefined };
+		const result = encode(signingKey, { header, payload: claims }, alg);
+		expect(result.error).toBeNull();
+		expect(result.value === signed({ ...custom, ...defaults })).toBe(true);
+	});
+
+	it("round-trips escaped text and a lone surrogate in a header field", () => {
+		const header = { kid: 'quote" slash\\ newline\n nul\u0000 lone\uD800' };
+		const expected = { ...header, ...defaults };
+		const token = signed(expected);
+		const result = encode(signingKey, { header, payload: claims }, alg);
+		expect(result.error).toBeNull();
+		expect(result.value === token).toBe(true);
+		expect(decode(verificationKey, token, pinned)).toEqual({
+			error: null,
+			header: expected,
+			value: claims,
+		});
+	});
+
+	it("verifies the original signed input with optional typ and nested fields", () => {
+		for (const header of [
+			{ alg, ...custom },
+			{ ...defaults, ...custom },
+		]) {
+			const token = signed(header, 2);
+			for (const options of [undefined, pinned]) {
+				expect(decode(verificationKey, token, options)).toEqual({
+					error: null,
+					value: claims,
+					header,
+				});
+			}
+		}
+	});
+
+	describe.each(reservedHeaders)("$name", ({ fields }) => {
+		it("rejects the header on encode", () => {
+			expectRejected(
+				encode(signingKey, { header: fields, payload: claims }, alg),
+				unsupportedHeader
+			);
+		});
+
+		it("rejects an independently signed header on decode", () => {
+			const control = signed(defaults);
+			const token = signed({ ...defaults, ...fields });
+			for (const options of [undefined, pinned]) {
+				expect(decode(verificationKey, control, options)).toEqual({
+					error: null,
+					header: defaults,
+					value: claims,
+				});
+				expectRejected(
+					decode(verificationKey, token, options),
+					unsupportedHeader
+				);
+			}
+		});
+	});
+
+	it("signs the header replacement once when it removes reserved fields", () => {
+		const replacement = { ...defaults, ...custom };
+		const secondHook = vi.fn(() => ({ ...defaults, b64: true }));
+		const toJSON = vi.fn(() => ({ ...replacement, toJSON: secondHook }));
+		const header = { crit: ["b64"], b64: false, toJSON };
+		const result = encode(signingKey, { header, payload: claims }, alg);
+		expect(toJSON).toHaveBeenCalledOnce();
+		expect(secondHook).not.toHaveBeenCalled();
+		expect(result.error).toBeNull();
+		expect(result.value === signed(replacement)).toBe(true);
+	});
+
+	it.each([
+		{ name: "undefined", replacement: undefined },
+		{ name: "null", replacement: null },
+		{ name: "string", replacement: "header" },
+		{ name: "incomplete JSON text", replacement: '{"kid":' },
+		{
+			name: "serialized header text",
+			replacement: JSON.stringify(defaults),
+		},
+		{ name: "array", replacement: [defaults] },
+		{ name: "missing alg", replacement: { typ: "JWT" } },
+		{ name: "changed alg", replacement: { ...defaults, alg: "HS512" } },
+		{ name: "missing typ", replacement: { alg } },
+		{ name: "changed typ", replacement: { ...defaults, typ: "other" } },
+		{ name: "added crit", replacement: { ...defaults, crit: null } },
+		{ name: "added b64", replacement: { ...defaults, b64: true } },
+	])("rejects toJSON output with $name after one call", ({ replacement }) => {
+		const toJSON = vi.fn(() => replacement);
+		const result = encode(
+			signingKey,
+			{ header: { toJSON }, payload: claims },
+			alg
+		);
+		expect(toJSON).toHaveBeenCalledOnce();
+		expectRejected(result, unsupportedHeader);
+	});
+
+	const circular: Record<string, unknown> = {};
+	circular.self = circular;
+
+	it.each([
+		{ name: "a circular reference", value: circular },
+		{ name: "a BigInt", value: 1n },
+	])("throws before parsing a header containing $name", ({ value }) => {
+		const data = { header: { extra: value }, payload: claims };
+		expect(() => JSON.stringify(data.header)).toThrow(TypeError);
+		const parse = vi.spyOn(JSON, "parse");
+		try {
+			expect(() => encode(signingKey, data, alg)).toThrow(TypeError);
+			expect(parse).not.toHaveBeenCalled();
+		} finally {
+			parse.mockRestore();
+		}
+	});
+
+	it("preserves the original header serialization exception", () => {
+		const failure = new Error("header serialization failed");
+		const toJSON = vi.fn(() => {
+			throw failure;
+		});
+		expect(() =>
+			encode(signingKey, { header: { toJSON }, payload: claims }, alg)
+		).toThrow(expect.toSatisfy((error) => error === failure));
+		expect(toJSON).toHaveBeenCalledOnce();
+	});
+
+	it("rejects before payload serialization and signing", () => {
+		const toJSON = vi.fn(() => claims);
+		const spy =
+			alg === "HS256"
+				? vi.spyOn(Hmac.prototype, "digest")
+				: vi.spyOn(Sign.prototype, "sign");
+		try {
+			expect(encode(signingKey, claims, alg).error).toBeNull();
+			expect(spy).toHaveBeenCalledOnce();
+			spy.mockClear();
+			const result = encode(
+				signingKey,
+				{ header: { crit: [] }, payload: { toJSON } },
+				alg
+			);
+			expect.soft(toJSON).not.toHaveBeenCalled();
+			expect.soft(spy.mock.calls.length).toBe(0);
+			expectRejected(result, unsupportedHeader);
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
+	it("rejects before verification", () => {
+		const control = signed(defaults);
+		const token = signed({ ...defaults, b64: true });
+		const spy =
+			alg === "HS256"
+				? vi.spyOn(Hmac.prototype, "digest")
+				: vi.spyOn(Verify.prototype, "verify");
+		try {
+			expect(decode(verificationKey, control).error).toBeNull();
+			expect(spy).toHaveBeenCalledOnce();
+			spy.mockClear();
+			const result = decode(verificationKey, token);
+			expect.soft(spy.mock.calls.length).toBe(0);
+			expectRejected(result, unsupportedHeader);
+		} finally {
+			spy.mockRestore();
+		}
+	});
+});
+
+describe("protected header precedence", () => {
+	const header = { b64: true };
+	const data = { header, payload };
+	const part = Buffer.from(
+		JSON.stringify({ ...rsaHeader, ...header })
+	).toString("base64url");
+	const input = `${part}.${Buffer.from(JSON.stringify(payload)).toString("base64url")}`;
+	const signature = sign("RSA-SHA256", Buffer.from(input), pem);
+	const token = `${input}.${signature.toString("base64url")}`;
+
+	it("preserves mandatory input, empty payload and shape errors", () => {
+		expectRejected(encode("", data), "The key and payload are mandatory!");
+		expectRejected(
+			encode(secret, { header, payload: {} }),
+			"The payload is an empty object!"
+		);
+		expectRejected(decode("", token), "The key and token are mandatory!");
+		expectRejected(
+			decode(crt, part),
+			"The JWT should consist of three parts!"
+		);
+	});
+
+	it("checks algorithm support and the allowlist before header policy", () => {
+		expectRejected(
+			encode(secret, data, "none"),
+			"The algorithm is not supported!"
+		);
+		for (const invalid of [{ alg: "none", ...header }, [header]]) {
+			const encoded = Buffer.from(JSON.stringify(invalid)).toString(
+				"base64url"
+			);
+			expectRejected(
+				decode(crt, token.replace(part, encoded), rsaOnly),
+				"The algorithm is not supported!"
+			);
+		}
+		expectRejected(
+			decode(crt, token, { algorithms: ["HS256"] }),
+			"The algorithm is not in the allowlist."
+		);
+	});
+
+	it("checks key family before header policy", () => {
+		expectRejected(
+			encode(secret, data, "RS256"),
+			"Algorithm/key mismatch: asymmetric algorithm requires a PEM-encoded key, not a plain secret."
+		);
+		expectRejected(
+			decode(secret, token, rsaOnly),
+			"Algorithm/key mismatch: refusing to verify an asymmetric signature with a plain secret."
+		);
+	});
+
+	it("rejects before parsing the signing key", () => {
+		expectRejected(encode(malformedPem, data, "RS256"), unsupportedHeader);
+	});
+
+	it("rejects before parsing the verification key", () => {
+		expectRejected(decode(malformedPem, token, rsaOnly), unsupportedHeader);
 	});
 });
