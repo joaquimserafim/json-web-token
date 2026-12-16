@@ -447,7 +447,7 @@ describe("key accepted as a Buffer (HMAC)", () => {
 	});
 });
 
-describe("HMAC verification is timing-safe", () => {
+describe("HMAC verification rejects incorrect signatures", () => {
 	it("rejects a forged signature that is the wrong length", () => {
 		const { value: token } = encode(secret, payload);
 		const parts = (token as string).split(".");
