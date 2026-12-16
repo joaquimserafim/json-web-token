@@ -6,10 +6,11 @@
 Sign and verify JSON Web Tokens (JWTs) on Node.js 18 or later. The library
 has zero runtime dependencies and a synchronous result-object API.
 
-**4.0.2 security update.** Both `encode` and `decode` reject inherited
-algorithm names and empty Buffer keys. If you used an empty key, rotate
-the secret and reissue affected tokens. See the [changelog](./CHANGELOG.md)
-and [security policy](./SECURITY.md).
+**4.0.3 security update.** Both `encode` and `decode` now recognize PEM
+markers consistently in strings and Buffers, even after explanatory text.
+RS256 rejects RSA-PSS-only keys and non-RSA keys. Review the
+[4.0.3 upgrade notes](./CHANGELOG.md#upgrading-to-403) and
+[security policy](./SECURITY.md).
 
 ## Install
 
@@ -141,11 +142,20 @@ class    JWTError extends Error { }
 
 `HS256`, `HS384`, `HS512`, `RS256`.
 
+## Upgrading to 4.0.3
+
+Check your keys against the [security notes](#security-notes). If an HMAC
+secret matches the PEM pattern, rotate it across all issuers and verifiers.
+If you used an incompatible key with RS256, switch to an RSA key pair that
+supports PKCS#1 v1.5 signatures. In either case, reissue affected tokens.
+[Pin the expected algorithm](#locking-decode-to-a-specific-algorithm) for
+each key.
+
 ## Upgrading to 4.0.2
 
-If you already use the synchronous v4 API, check that your application
-loads a nonempty key. See the [upgrade notes](./CHANGELOG.md#upgrading)
-if it previously accepted an empty Buffer.
+Version 4.0.2 rejects inherited algorithm names and empty Buffer keys.
+If you are upgrading from an earlier version and used an empty Buffer,
+follow the [4.0.2 upgrade notes](./CHANGELOG.md#upgrading).
 
 If you used callbacks in v3 or 4.0.0, switch to the synchronous return
 values shown in the [quick start](#quick-start). Callback support ended
@@ -154,8 +164,9 @@ TypeScript declarations.
 
 ## Size
 
-Each 4.0.2 runtime entry point is about 1.7 kB gzipped. The npm package
-also includes source maps, type declarations and documentation.
+Each 4.0.3 runtime entry point is about 1.8 kB gzipped (1,833 bytes for
+ESM and 1,839 bytes for CommonJS). The npm package also includes source
+maps, type declarations and documentation.
 
 ## License
 
