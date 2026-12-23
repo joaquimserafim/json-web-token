@@ -2041,3 +2041,113 @@ it("signs {} for a payload whose only value is undefined", () => {
 		value: signPayloadText("HS256", "{}"),
 	});
 });
+
+const parsedClaims = { sub: "parsed payload" };
+const parsedPayload = JSON.stringify(parsedClaims);
+const threePartsError = "The JWT should consist of three parts!";
+
+function decodeAndRecordParsing(...args: Parameters<typeof decode>): {
+	result: ReturnType<typeof decode>;
+	parsed: string[];
+} {
+	const parse = vi.spyOn(JSON, "parse");
+	try {
+		const result = decode(...args);
+		return { result, parsed: parse.mock.calls.map(([text]) => text) };
+	} finally {
+		parse.mockRestore();
+	}
+}
+
+describe("payload parsing", () => {
+	it.each([
+		{
+			name: "a header that is not an object",
+			header: [],
+			key: secret,
+			message: "The algorithm is not supported!",
+		},
+		{
+			name: "an unsupported algorithm",
+			header: { alg: "none" },
+			key: secret,
+			message: "The algorithm is not supported!",
+		},
+		{
+			name: "an algorithm outside the allowlist",
+			header: { alg: "HS256" },
+			key: secret,
+			options: rsaOnly,
+			message: "The algorithm is not in the allowlist.",
+		},
+		{
+			name: "an HMAC algorithm with an asymmetric key",
+			header: { alg: "HS256" },
+			key: crt,
+			message:
+				"Algorithm/key mismatch: refusing to verify an HMAC signature with an asymmetric key.",
+		},
+		{
+			name: "an asymmetric algorithm with a plain secret",
+			header: { alg: "RS256" },
+			key: secret,
+			message:
+				"Algorithm/key mismatch: refusing to verify an asymmetric signature with a plain secret.",
+		},
+		{
+			name: "an unsupported header",
+			header: { alg: "HS256", crit: ["ext"] },
+			key: secret,
+			message: unsupportedHeader,
+		},
+		{
+			name: "an invalid PEM key",
+			header: { alg: "RS256" },
+			key: malformedPem,
+			message: "Invalid PEM key!",
+		},
+	])("does not happen for $name", ({ header, key, options, message }) => {
+		const { result, parsed } = decodeAndRecordParsing(
+			key,
+			signHmac(secret, "HS256", JSON.stringify(header), parsedClaims),
+			options
+		);
+		expectRejected(result, message);
+		expect(parsed).not.toContain(parsedPayload);
+	});
+
+	it("happens for a valid token", () => {
+		const { result, parsed } = decodeAndRecordParsing(
+			secret,
+			signPayloadText("HS256", parsedPayload)
+		);
+		expect(result.error).toBeNull();
+		expect(result.value).toEqual(parsedClaims);
+		expect(parsed).toContain(parsedPayload);
+	});
+});
+
+describe("token splitting", () => {
+	it.each([".x", ".", "....."])("refuses a valid token plus %j", (extra) => {
+		const token = signPayloadText("HS256", parsedPayload);
+		expect(decode(secret, token).error).toBeNull();
+		expectRejected(decode(secret, token + extra), threePartsError);
+	});
+
+	it("stops after four parts", () => {
+		const token = ".".repeat(1000);
+		const split = vi.spyOn(String.prototype, "split");
+		try {
+			const result = decode(secret, token);
+			const parts = split.mock.results
+				.filter(
+					(_, call) => String(split.mock.contexts[call]) === token
+				)
+				.map(({ value }) => value.length);
+			expectRejected(result, threePartsError);
+			expect(parts).toEqual([4]);
+		} finally {
+			split.mockRestore();
+		}
+	});
+});

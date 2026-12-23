@@ -210,13 +210,12 @@ export function decode(
 		return failDecode("The key and token are mandatory!");
 	}
 
-	const parts = token.split(".");
+	const parts = token.split(".", 4);
 	if (parts.length !== 3) {
 		return failDecode("The JWT should consist of three parts!");
 	}
 
 	const header = parseJSON(decodeBase64Url(parts[0] as string));
-	const payload = parseJSON(decodeBase64Url(parts[1] as string));
 
 	if (!isPlainObject(header)) {
 		return failDecode("The algorithm is not supported!");
@@ -253,6 +252,8 @@ export function decode(
 		parts[2] as string
 	);
 	if (ok === null) return failDecode("Invalid PEM key!");
+
+	const payload = parseJSON(decodeBase64Url(parts[1] as string));
 	if (ok && payload === undefined) {
 		return failDecode("The payload is not valid JSON!");
 	}
