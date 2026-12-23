@@ -235,18 +235,16 @@ describe("F-02 MEDIUM: the CVE-2023-48238 advisory gives the wrong fixed version
 	}
 
 	for (const tag of ["v4.0.0", "v4.0.1", "v4.0.2"]) {
-		it.each(
-			keys
-		)(`${tag} rejects an HS256 token keyed by a public PEM, as $form`, ({
-			key,
-		}) => expectForgeryRefused(tag, key));
+		it.each(keys)(
+			`${tag} rejects an HS256 token keyed by a public PEM, as $form`,
+			({ key }) => expectForgeryRefused(tag, key)
+		);
 	}
 
-	it.each(
-		keys
-	)("control: v4.0.3 rejects an HS256 token keyed by a public PEM, as $form", ({
-		key,
-	}) => expectForgeryRefused("v4.0.3", key));
+	it.each(keys)(
+		"control: v4.0.3 rejects an HS256 token keyed by a public PEM, as $form",
+		({ key }) => expectForgeryRefused("v4.0.3", key)
+	);
 
 	it.todo("the published advisory names 4.0.3 as the fixed version");
 });
@@ -263,11 +261,10 @@ describe("F-03 LOW: a signed payload that is not JSON is reported as success", (
 	];
 
 	for (const { alg, key, make } of signers) {
-		it.each(
-			payloads
-		)(`${alg}: returns an error when the signed payload is $kind`, ({
-			payload,
-		}) => expectDecodeRefused(decode(key, make(payload))));
+		it.each(payloads)(
+			`${alg}: returns an error when the signed payload is $kind`,
+			({ payload }) => expectDecodeRefused(decode(key, make(payload)))
+		);
 	}
 
 	it("control: a signed JSON null succeeds", () => {
@@ -304,7 +301,8 @@ describe("F-04 LOW: unusable algorithms values silently disable the allowlist", 
 	];
 
 	it.each(unusable)("returns a JWTError for $label", ({ options }) =>
-		expectDecodeRefused(decode(secret, token, options as DecodeOptions)));
+		expectDecodeRefused(decode(secret, token, options as DecodeOptions))
+	);
 
 	it("control: algorithms: [] rejects", () => {
 		expectDecodeRefused(decode(secret, token, { algorithms: [] }));
@@ -324,7 +322,8 @@ describe("F-04 LOW: unusable algorithms values silently disable the allowlist", 
 
 describe("F-05 LOW, next major: a failed signature still returns unverified claims", () => {
 	it.each(signers)("$alg: returns a null value", ({ key, make }) =>
-		expectDecodeRefused(decode(key, withWrongSignature(make, claimsJson))));
+		expectDecodeRefused(decode(key, withWrongSignature(make, claimsJson)))
+	);
 });
 
 describe("F-06 LOW: wrapper input is silently lost", () => {
@@ -334,7 +333,8 @@ describe("F-06 LOW: wrapper input is silently lost", () => {
 		{ label: "an undefined payload", data: { payload: undefined, header } },
 		{ label: "a null payload", data: { payload: null, header } },
 	])("returns an error for $label beside a header", ({ data }) =>
-		expectEncodeRefused(encode(secret, data)));
+		expectEncodeRefused(encode(secret, data))
+	);
 
 	it.each([
 		{ label: "a string", header: "key-1" },
@@ -343,7 +343,8 @@ describe("F-06 LOW: wrapper input is silently lost", () => {
 	])("returns an error when the header is $label", (row) =>
 		expectEncodeRefused(
 			encode(secret, { payload: claims, header: row.header })
-		));
+		)
+	);
 
 	it("control: a plain header is signed", () => {
 		const result = encode(secret, { payload: claims, header });
