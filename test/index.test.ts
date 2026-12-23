@@ -2151,3 +2151,180 @@ describe("token splitting", () => {
 		}
 	});
 });
+
+const extraKeyError = "Only a header is allowed beside the payload key!";
+const ownClaims = { sub: "user-1", role: "user" };
+const outsideClaims = { sub: "other", role: "changed" };
+
+class PayloadBackedByPublicField {
+	readonly _payload = ownClaims;
+
+	get payload(): unknown {
+		return this._payload;
+	}
+}
+
+class PayloadBackedByPrivateField {
+	readonly #payload = ownClaims;
+
+	get payload(): unknown {
+		return this.#payload;
+	}
+}
+
+describe("keys beside payload", () => {
+	it.each([
+		{
+			name: "claims merged with an outside payload and header",
+			data: {
+				payload: outsideClaims,
+				header: { kid: "other-key" },
+				...ownClaims,
+			},
+		},
+		{
+			name: "claims beside a text payload",
+			data: { ...ownClaims, payload: "data" },
+		},
+		{
+			name: "claims beside a falsy payload",
+			data: { ...ownClaims, payload: 0 },
+		},
+		{
+			name: "claims on an object that inherits payload",
+			data: Object.assign(
+				Object.create({ payload: outsideClaims }),
+				ownClaims
+			),
+		},
+		{
+			name: "an algorithm option",
+			data: { payload: ownClaims, algorithm: "HS512" },
+		},
+		{
+			name: "a key named like an Object.prototype member",
+			data: { payload: ownClaims, constructor: 1 },
+		},
+		{
+			name: "a misspelled header set to null",
+			data: { payload: ownClaims, Header: null },
+		},
+		{
+			name: "a key set to undefined",
+			data: { payload: ownClaims, exp: undefined },
+		},
+		{
+			name: "a toJSON method",
+			data: { payload: ownClaims, toJSON: () => ownClaims },
+		},
+		{
+			name: "a public field behind a payload getter",
+			data: new PayloadBackedByPublicField(),
+		},
+	])("refuses $name", ({ data }) => {
+		expectRejected(encode(secret, data), extraKeyError);
+	});
+
+	it("refuses an extra key before calling any toJSON", () => {
+		const toJSON = vi.fn(() => ownClaims);
+		const data = { payload: { toJSON }, header: { toJSON }, extra: 1 };
+		expectRejected(encode(secret, data), extraKeyError);
+		expect(toJSON).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{
+			name: "an unsupported header",
+			key: secret,
+			alg: "HS256",
+			header: { crit: ["ext"] },
+		},
+		{ name: "an invalid PEM key", key: malformedPem, alg: "RS256" },
+	])("reports an extra key before $name", ({ key, alg, header }) => {
+		const data = { payload: ownClaims, header, extra: 1 };
+		expectRejected(encode(key, data, alg), extraKeyError);
+	});
+
+	it.each([
+		{ name: "payload alone", data: { payload: ownClaims } },
+		{
+			name: "an undefined header",
+			data: { payload: ownClaims, header: undefined },
+		},
+		{
+			name: "a payload getter over a private field",
+			data: new PayloadBackedByPrivateField(),
+		},
+		{
+			name: "a symbol key",
+			data: { payload: ownClaims, [Symbol("extra")]: 1 },
+		},
+		{
+			name: "an inherited key",
+			data: Object.assign(Object.create({ extra: 1 }), {
+				payload: ownClaims,
+			}),
+		},
+		{
+			name: "a non-enumerable key",
+			data: Object.defineProperty({ payload: ownClaims }, "extra", {
+				value: 1,
+			}),
+		},
+	])("control: signs the payload with $name", ({ data }) => {
+		expect(encode(secret, data)).toEqual({
+			error: null,
+			value: signHmac(secret, "HS256", undefined, ownClaims),
+		});
+	});
+
+	it.each([null, undefined])(
+		"control: signs every claim beside a payload of %s",
+		(value) => {
+			const claims = { ...ownClaims, payload: value };
+			expect(encode(secret, claims)).toEqual({
+				error: null,
+				value: signHmac(secret, "HS256", undefined, claims),
+			});
+		}
+	);
+
+	it.each([
+		{
+			name: "an empty key",
+			key: "",
+			message: "The key and payload are mandatory!",
+		},
+		{
+			name: "an empty payload",
+			key: secret,
+			claims: {},
+			message: "The payload is an empty object!",
+		},
+		{
+			name: "an unsupported algorithm",
+			key: secret,
+			alg: "none",
+			message: "The algorithm is not supported!",
+		},
+		{
+			name: "an HMAC algorithm with an asymmetric key",
+			key: pem,
+			message:
+				"Algorithm/key mismatch: HMAC algorithm requires a plain secret, not an asymmetric key.",
+		},
+		{
+			name: "an asymmetric algorithm with a plain secret",
+			key: secret,
+			alg: "RS256",
+			message:
+				"Algorithm/key mismatch: asymmetric algorithm requires a PEM-encoded key, not a plain secret.",
+		},
+	])(
+		"control: reports $name before an extra key",
+		({ key, claims = ownClaims, alg, message }) => {
+			const data = { payload: claims, extra: 1 };
+			expectRejected(encode(key, data, alg), message);
+		}
+	);
+});

@@ -52,6 +52,12 @@ Check `error` before using the result. On any error, discard all returned
 data, including `value` and `header`. In a request handler, reject the request
 on failure. Verify the claims your application relies on before granting access.
 
+If any claim names can come from outside your code, for example when you
+merge a user profile into the claims, always sign with
+`encode(secret, { payload: claims })`. Otherwise an outside `payload` key
+can make `encode` return an error, or sign the outside payload instead of
+your claims.
+
 ### Custom headers
 
 ```js
@@ -69,6 +75,12 @@ if (verified.error) throw verified.error;
 Put all claims inside `payload`. A top-level `payload` selects this wrapper
 form whenever its value is neither `null` nor `undefined`, even if you
 omit `header`.
+
+In this form, only `header` may sit beside `payload`. Any other key that
+`Object.keys` lists, even one set to `undefined`, returns a `JWTError` with
+the message `Only a header is allowed beside the payload key!`. Pass the
+algorithm as the third argument, and put claims such as `exp` inside
+`payload`.
 
 `encode` sets `typ: "JWT"` and the selected `alg` after merging custom
 fields. If a `toJSON` method replaces the header, the serialized result
@@ -163,6 +175,11 @@ Choose one expected algorithm per key from trusted configuration and
 - **Algorithm selection.** Pin the expected algorithm for each key with
   `decode`'s `algorithms` option. Both entry points reject `none` and unknown
   algorithm names.
+- **Claims from outside data.** Always use `encode(key, { payload: claims })`
+  when claim names can come from outside your code. The error for extra keys
+  beside `payload` is a safety net, not full protection. If your code adds no
+  key of its own other than `header`, an outside `{ payload, header }` looks
+  like a real wrapper and is still signed.
 - **RSA.** [RS256](https://www.rfc-editor.org/rfc/rfc7518.html#section-3.3)
   requires an RSA key that supports PKCS#1 v1.5 signatures. Use at least
   2048 bits. Sign with the private key and verify with the public key or

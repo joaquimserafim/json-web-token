@@ -15,6 +15,28 @@
   returns. This includes `Date` and `URL` objects, which are signed as JSON
   strings, or as `null` for an invalid `Date`. If `toJSON` throws, `encode` now
   throws that error instead of returning `The payload is an empty object!`.
+- `encode` now returns a `JWTError` with the message
+  `Only a header is allowed beside the payload key!` when the data has a
+  `payload` that is neither `null` nor `undefined` and `Object.keys` lists
+  anything besides `payload` and `header`. Previously, it signed only
+  `payload` and dropped the other keys without an error, so outside data merged
+  into the claims could replace them. Plain `{ payload }` and
+  `{ payload, header }` objects are unaffected. For example, these calls
+  succeeded before and now fail:
+  - Options beside `payload`, such as `{ payload, algorithm }`,
+    `{ payload, exp }` or `{ payload, kid }`. Pass the algorithm as the third
+    argument, put `exp` in the claims and put `kid` in `header`.
+    The `algorithm` key was ignored, so those tokens were signed with HS256
+    unless a third argument was passed. Passing a different algorithm now
+    changes the token's `alg`, so first update any verifier that accepts only
+    HS256.
+  - Claims that include one called `payload`. Wrap them as
+    `{ payload: claims }`.
+  - Extra keys set to `undefined`. Remove them.
+  - Class instances with a `payload` and public fields other than `payload`
+    and `header`, such as the field behind a `payload` getter. Pass
+    `{ payload: instance.payload }`, and add `header: instance.header` if the
+    instance has one.
 
 ## 4.0.4
 

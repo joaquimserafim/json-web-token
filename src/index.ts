@@ -120,6 +120,14 @@ function isWrapper(value: unknown): value is PayloadWrapper {
 	return isPlainObject(value) && "payload" in value && value.payload != null;
 }
 
+// Extra keys usually mean outside data was merged into the claims.
+function hasExtraWrapperKeys(data: unknown): boolean {
+	return (
+		isWrapper(data) &&
+		Object.keys(data).some((key) => key !== "payload" && key !== "header")
+	);
+}
+
 function hasUnsupportedHeaderFields(header: Record<string, unknown>): boolean {
 	return Object.hasOwn(header, "crit") || Object.hasOwn(header, "b64");
 }
@@ -181,6 +189,10 @@ export function encode(
 				? "Algorithm/key mismatch: HMAC algorithm requires a plain secret, not an asymmetric key."
 				: "Algorithm/key mismatch: asymmetric algorithm requires a PEM-encoded key, not a plain secret."
 		);
+	}
+
+	if (hasExtraWrapperKeys(data)) {
+		return fail("Only a header is allowed beside the payload key!");
 	}
 
 	const headerJson = serializeHeader(header, resolved.name);
