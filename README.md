@@ -81,6 +81,9 @@ available in nested objects and payload claims.
 
 ### Payload serialization
 
+`encode` refuses an object with no enumerable keys of its own as empty,
+unless it is an array or has a `toJSON` method.
+
 After validation, `encode` serializes the selected payload once. If
 `JSON.stringify` returns JavaScript `undefined`, for example when a
 `toJSON` method returns `undefined`, the result contains a `JWTError`

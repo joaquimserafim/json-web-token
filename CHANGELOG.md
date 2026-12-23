@@ -10,6 +10,11 @@
   null value without an error, exactly like a signed JSON `null`, which
   remains valid. This affects callers that use `decode` only to check
   signatures on content that is not JSON.
+- `encode` no longer refuses an object as empty when it has a `toJSON` method,
+  such as a class that keeps its data in private fields. It signs what `toJSON`
+  returns. This includes `Date` and `URL` objects, which are signed as JSON
+  strings, or as `null` for an invalid `Date`. If `toJSON` throws, `encode` now
+  throws that error instead of returning `The payload is an empty object!`.
 
 ## 4.0.4
 

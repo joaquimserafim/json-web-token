@@ -1936,3 +1936,108 @@ it("reports an unusable PEM key before a payload that is not JSON", () => {
 		"Invalid PEM key!"
 	);
 });
+
+class PrivateFields {
+	readonly #subject = "user-1";
+
+	get subject(): string {
+		return this.#subject;
+	}
+}
+
+class PrivateFieldsWithToJSON extends PrivateFields {
+	toJSON(): unknown {
+		return { sub: this.subject };
+	}
+}
+
+// The method is inherited, so the object has no keys of its own.
+function inheritsToJSON(toJSON: unknown): unknown {
+	return Object.create({ toJSON });
+}
+
+describe.each([
+	{ form: "direct", wrap: (data: unknown) => data },
+	{ form: "wrapped", wrap: (data: unknown) => ({ payload: data }) },
+])("$form payload without keys", ({ wrap }) => {
+	it.each([
+		{
+			kind: "a class with private fields and toJSON",
+			data: new PrivateFieldsWithToJSON(),
+			json: '{"sub":"user-1"}',
+		},
+		{
+			kind: "a Date",
+			data: new Date(0),
+			json: '"1970-01-01T00:00:00.000Z"',
+		},
+		{
+			kind: "a URL",
+			data: new URL("https://example.com/"),
+			json: '"https://example.com/"',
+		},
+		{
+			kind: "toJSON returning an empty object",
+			data: inheritsToJSON(() => ({})),
+			json: "{}",
+		},
+		{
+			kind: "toJSON returning null",
+			data: inheritsToJSON(() => null),
+			json: "null",
+		},
+	])("signs $kind", ({ data, json }) => {
+		expect(encode(secret, wrap(data))).toEqual({
+			error: null,
+			value: signPayloadText("HS256", json),
+		});
+	});
+
+	it("reports toJSON returning undefined as not serializable", () => {
+		expectRejected(
+			encode(secret, wrap(inheritsToJSON(() => undefined))),
+			serializationError
+		);
+	});
+
+	it("passes on an error thrown by toJSON", () => {
+		const data = inheritsToJSON(() => {
+			throw new Error("toJSON failed");
+		});
+		expect(() => encode(secret, wrap(data))).toThrow("toJSON failed");
+	});
+
+	it.each([
+		{ kind: "a plain object", data: {} },
+		{ kind: "a Map", data: new Map([["sub", "user-1"]]) },
+		{ kind: "a class without toJSON", data: new PrivateFields() },
+		{ kind: "a toJSON that is not a function", data: inheritsToJSON("x") },
+	])("control: refuses $kind as empty", ({ data }) => {
+		expectRejected(
+			encode(secret, wrap(data)),
+			"The payload is an empty object!"
+		);
+	});
+});
+
+it("reads toJSON only once for a payload with keys", () => {
+	const read = vi.fn(() => undefined);
+	const data = Object.defineProperty({ sub: "user-1" }, "toJSON", {
+		get: read,
+	});
+	expect(encode(secret, data).error).toBeNull();
+	expect(read).toHaveBeenCalledOnce();
+});
+
+it("calls toJSON only once for a payload without keys", () => {
+	const toJSON = vi.fn(() => "text");
+	expect(encode(secret, inheritsToJSON(toJSON)).error).toBeNull();
+	expect(toJSON).toHaveBeenCalledOnce();
+});
+
+it("signs {} for a payload whose only value is undefined", () => {
+	expect(encode(secret, { a: undefined })).toEqual({
+		error: null,
+		value: signPayloadText("HS256", "{}"),
+	});
+});

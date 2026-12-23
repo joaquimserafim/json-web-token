@@ -271,7 +271,11 @@ function encodeValidations(key: Key, payload: unknown): string | null {
 	if (!isNonemptyKey(key) || payload == null) {
 		return "The key and payload are mandatory!";
 	}
-	if (isPlainObject(payload) && Object.keys(payload).length === 0) {
+	if (
+		isPlainObject(payload) &&
+		Object.keys(payload).length === 0 &&
+		typeof payload.toJSON !== "function"
+	) {
 		return "The payload is an empty object!";
 	}
 	return null;
