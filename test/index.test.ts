@@ -14,6 +14,7 @@ import { readFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runInNewContext } from "node:vm";
 import { assert, describe, expect, it, vi } from "vitest";
 import {
 	decode,
@@ -2327,4 +2328,342 @@ describe("keys beside payload", () => {
 			expectRejected(encode(key, data, alg), message);
 		}
 	);
+});
+
+const missingPayloadError = "The key and payload are mandatory!";
+const headerError = "The header must be a plain object!";
+const kidHeader = { kid: "key-1" };
+
+class PublicKeyId {
+	readonly kid = "key-1";
+}
+
+class PrivateKeyId {
+	readonly #kid = "key-1";
+
+	get kid(): string {
+		return this.#kid;
+	}
+}
+
+class MissingPayloadField extends PrivateFieldsWithToJSON {
+	readonly payload = undefined;
+}
+
+class NullPayloadWithHeader extends PrivateFieldsWithToJSON {
+	readonly payload = null;
+	readonly header = kidHeader;
+}
+
+class MissingPayloadGetter extends PrivateFieldsWithToJSON {
+	get payload(): unknown {
+		return undefined;
+	}
+}
+
+class WrapperWithGetters {
+	readonly #header: unknown;
+
+	constructor(header: unknown) {
+		this.#header = header;
+	}
+
+	get payload(): unknown {
+		return ownClaims;
+	}
+
+	get header(): unknown {
+		return this.#header;
+	}
+}
+
+function expectSignedAs(data: unknown, claims: unknown, header = {}): void {
+	const signedHeader = { ...header, typ: "JWT", alg: "HS256" };
+	expect(encode(secret, data)).toEqual({
+		error: null,
+		value: signHmac(secret, "HS256", JSON.stringify(signedHeader), claims),
+	});
+}
+
+describe("missing wrapper payload", () => {
+	it.each([
+		{ name: "undefined alone", data: { payload: undefined } },
+		{
+			name: "undefined beside an undefined header",
+			data: { payload: undefined, header: undefined },
+		},
+		{
+			name: "undefined beside a header",
+			data: { payload: undefined, header: kidHeader },
+		},
+		{
+			name: "undefined beside a text header",
+			data: { payload: undefined, header: "key-1" },
+		},
+		{
+			name: "null beside a header",
+			data: { payload: null, header: kidHeader },
+		},
+		{
+			name: "null beside an empty header",
+			data: { payload: null, header: {} },
+		},
+		{
+			name: "null beside a text header",
+			data: { payload: null, header: "key-1" },
+		},
+		{
+			name: "an undefined field on a class with toJSON",
+			data: new MissingPayloadField(),
+		},
+		{
+			name: "an undefined getter on a class with toJSON",
+			data: new MissingPayloadGetter(),
+		},
+		{
+			name: "null beside a header on a class with toJSON",
+			data: new NullPayloadWithHeader(),
+		},
+		{
+			name: "an inherited undefined",
+			data: Object.create({ payload: undefined }),
+		},
+	])("refuses $name", ({ data }) => {
+		expectRejected(encode(secret, data), missingPayloadError);
+	});
+
+	it.each([
+		new MissingPayloadField(),
+		new MissingPayloadGetter(),
+		new NullPayloadWithHeader(),
+	])(
+		"control: signs what toJSON returns for { payload: instance } %#",
+		(instance) => {
+			expectSignedAs({ payload: instance }, { sub: "user-1" });
+		}
+	);
+
+	it.each([
+		{ payload: null },
+		{ payload: null, header: undefined },
+		{ payload: null, header: null },
+		{ payload: null, header: "" },
+		{ payload: null, header: 0 },
+		{ payload: null, header: false },
+		{ ...ownClaims, payload: null, header: kidHeader },
+		{ ...ownClaims, payload: undefined, header: kidHeader },
+		{ ...ownClaims, payload: undefined, header: "key-1" },
+	])("control: signs every claim in %j", (claims) => {
+		expectSignedAs(claims, claims);
+	});
+});
+
+it("doesn't read the header of a claims object with a null payload", () => {
+	const header = vi.fn(() => kidHeader);
+	const data = Object.create({}, { header: { get: header } });
+	const claims = { ...ownClaims, payload: null };
+	expectSignedAs(Object.assign(data, claims), claims);
+	expect(header).not.toHaveBeenCalled();
+});
+
+describe("custom header kinds", () => {
+	it.each([
+		{ name: "text", header: "key-1" },
+		{ name: "a number", header: 1 },
+		{ name: "true", header: true },
+		{ name: "an array", header: ["key-1"] },
+		{ name: "an empty Map", header: new Map() },
+		{ name: "a Map with entries", header: new Map([["kid", "key-1"]]) },
+		{ name: "a Date", header: new Date(0) },
+		{ name: "a function", header: () => kidHeader },
+		{ name: "a class with private fields", header: new PrivateKeyId() },
+		{ name: "inherited fields only", header: Object.create(kidHeader) },
+		{
+			name: "a class with only a symbol field",
+			header: Object.assign(new PrivateKeyId(), { [Symbol("id")]: 1 }),
+		},
+		{
+			name: "a class with only a non-enumerable field",
+			header: Object.defineProperty(new PrivateKeyId(), "id", {
+				value: 1,
+			}),
+		},
+	])("refuses $name", ({ header }) => {
+		expectRejected(
+			encode(secret, { payload: ownClaims, header }),
+			headerError
+		);
+	});
+
+	it.each([
+		{ name: "a class with a public field", header: new PublicKeyId() },
+		{
+			name: "a null prototype",
+			header: Object.assign(Object.create(null), kidHeader),
+		},
+		{
+			name: "another realm",
+			header: runInNewContext('({ kid: "key-1" })'),
+		},
+		{
+			name: "a custom toStringTag",
+			header: { ...kidHeader, [Symbol.toStringTag]: "KeyId" },
+		},
+	])("control: signs a header with $name", ({ header }) => {
+		expectSignedAs({ payload: ownClaims, header }, ownClaims, kidHeader);
+	});
+
+	it.each([
+		{ name: "{}", header: {} },
+		{
+			name: "an empty object without a prototype",
+			header: Object.create(null),
+		},
+		{
+			name: "an empty object from another realm",
+			header: runInNewContext("({})"),
+		},
+		{ name: "null", header: null },
+		{ name: "empty text", header: "" },
+		{ name: "0", header: 0 },
+		{ name: "NaN", header: Number.NaN },
+		{ name: "false", header: false },
+	])("control: adds nothing for $name", ({ header }) => {
+		expectSignedAs({ payload: ownClaims, header }, ownClaims);
+	});
+});
+
+it("control: signs a header from a class getter", () => {
+	expectSignedAs(new WrapperWithGetters(kidHeader), ownClaims, kidHeader);
+});
+
+it("refuses a text header from a class getter", () => {
+	const data = new WrapperWithGetters("key-1");
+	expectRejected(encode(secret, data), headerError);
+});
+
+it("control: throws the error from a header getter", () => {
+	const failure = new Error("header failed");
+	const data = {
+		payload: ownClaims,
+		get header(): unknown {
+			throw failure;
+		},
+	};
+	expect(() => encode(secret, data)).toThrow(failure);
+});
+
+it("control: leaves the caller's header unchanged", () => {
+	const header = { kid: "key-1" };
+	expect(encode(secret, { payload: ownClaims, header }).error).toBeNull();
+	expect(header).toEqual({ kid: "key-1" });
+});
+
+describe("custom header order", () => {
+	it.each([
+		{ name: "an empty key", key: "", message: missingPayloadError },
+		{
+			name: "an empty payload",
+			key: secret,
+			data: { payload: {} },
+			message: "The payload is an empty object!",
+		},
+		{
+			name: "an unsupported algorithm",
+			key: secret,
+			alg: "none",
+			message: "The algorithm is not supported!",
+		},
+		{
+			name: "an HMAC algorithm with an asymmetric key",
+			key: pem,
+			message:
+				"Algorithm/key mismatch: HMAC algorithm requires a plain secret, not an asymmetric key.",
+		},
+		{
+			name: "an asymmetric algorithm with a plain secret",
+			key: secret,
+			alg: "RS256",
+			message:
+				"Algorithm/key mismatch: asymmetric algorithm requires a PEM-encoded key, not a plain secret.",
+		},
+		{
+			name: "an extra key",
+			key: secret,
+			data: { payload: ownClaims, extra: 1 },
+			message: extraKeyError,
+		},
+	])(
+		"reports $name before the header",
+		({ key, data = { payload: ownClaims }, alg, message }) => {
+			const kid = vi.fn(() => "key-1");
+			const unread = Object.defineProperty({}, "kid", {
+				enumerable: true,
+				get: kid,
+			});
+			for (const header of ["key-1", unread]) {
+				expectRejected(encode(key, { ...data, header }, alg), message);
+			}
+			expect(kid).not.toHaveBeenCalled();
+		}
+	);
+
+	it("reports the header before an invalid PEM key", () => {
+		const data = { payload: ownClaims, header: "key-1" };
+		expectRejected(encode(malformedPem, data, "RS256"), headerError);
+	});
+
+	it("reports the header before calling the payload's toJSON", () => {
+		const toJSON = vi.fn(() => ownClaims);
+		const data = { payload: { toJSON }, header: "key-1" };
+		expectRejected(encode(secret, data), headerError);
+		expect(toJSON).not.toHaveBeenCalled();
+	});
+});
+
+describe("changing wrapper getters", () => {
+	function changingWrapper(
+		payloads: unknown[],
+		headers: unknown[]
+	): { data: unknown; reads: string[] } {
+		const reads: string[] = [];
+		const data = {
+			get payload(): unknown {
+				reads.push("payload");
+				return payloads.shift();
+			},
+			get header(): unknown {
+				reads.push("header");
+				return headers.shift();
+			},
+		};
+		return { data, reads };
+	}
+
+	it("signs the first values and reads each once", () => {
+		const { data, reads } = changingWrapper(
+			[ownClaims, outsideClaims, outsideClaims],
+			[kidHeader, "key-2", { kid: "key-2" }]
+		);
+		expectSignedAs(data, ownClaims, kidHeader);
+		expect(reads).toEqual(["payload", "header"]);
+	});
+
+	it("refuses a payload that is undefined at first", () => {
+		const { data, reads } = changingWrapper(
+			[undefined, ownClaims, ownClaims],
+			[kidHeader, kidHeader, kidHeader]
+		);
+		expectRejected(encode(secret, data), missingPayloadError);
+		expect(reads).toEqual(["payload", "header"]);
+	});
+
+	it("refuses a header that is text at first", () => {
+		const { data, reads } = changingWrapper(
+			[ownClaims, ownClaims, ownClaims],
+			["key-1", kidHeader, kidHeader]
+		);
+		expectRejected(encode(secret, data), headerError);
+		expect(reads).toEqual(["payload", "header"]);
+	});
 });

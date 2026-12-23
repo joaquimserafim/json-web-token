@@ -21,8 +21,8 @@
   anything besides `payload` and `header`. Previously, it signed only
   `payload` and dropped the other keys without an error, so outside data merged
   into the claims could replace them. Plain `{ payload }` and
-  `{ payload, header }` objects are unaffected. For example, these calls
-  succeeded before and now fail:
+  `{ payload, header }` objects are unaffected by this check. For example,
+  these calls succeeded before and now fail:
   - Options beside `payload`, such as `{ payload, algorithm }`,
     `{ payload, exp }` or `{ payload, kid }`. Pass the algorithm as the third
     argument, put `exp` in the claims and put `kid` in `header`.
@@ -37,6 +37,31 @@
     and `header`, such as the field behind a `payload` getter. Pass
     `{ payload: instance.payload }`, and add `header: instance.header` if the
     instance has one.
+- `encode` now returns `The key and payload are mandatory!` when the data
+  has a `payload` key that is `undefined`, or is `null` beside a header with a
+  value, and no keys besides `payload` and `header`. Previously, it signed an
+  empty object, or signed the header as if it were a claim. `{ payload: null }`
+  without a header is still signed. For example, these calls succeeded before
+  and now fail:
+  - `{ payload: claims }` when `claims` is `undefined`. Pass the claims.
+  - Claims named only `payload` and `header`, with a `null` payload. Wrap them
+    as `{ payload: claims }`.
+  - Objects with a `toJSON` method and a `payload` field or getter that is
+    `undefined`, or is `null` beside a header. Pass `{ payload: instance }`.
+- `encode` now returns a `JWTError` with the message
+  `The header must be a plain object!` when a custom header has a value but is
+  not an object, or is an object that would lose its contents. Previously, it
+  signed the token without that header and gave no error. For example, these
+  calls succeeded before and now fail:
+  - Text, arrays and other headers that are not objects. Pass an object such as
+    `{ kid }`.
+  - A `Map`. Pass `Object.fromEntries(header)`.
+  - A `Headers` object. Build a plain object with the exact field names, such as
+    `{ kid: headers.get("kid") }`. `Headers` lists its names in lowercase, so
+    copying them would turn `x5t#S256` into `x5t#s256`.
+  - Other objects with no enumerable fields of their own, such as a class that
+    keeps its data in private fields. Build a plain object from them. An empty
+    `{}` still works.
 
 ## 4.0.4
 

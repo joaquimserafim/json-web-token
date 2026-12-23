@@ -72,15 +72,30 @@ const verified = decode(signingKey, customToken, { algorithms: ["HS512"] });
 if (verified.error) throw verified.error;
 ```
 
-Put all claims inside `payload`. A top-level `payload` selects this wrapper
-form whenever its value is neither `null` nor `undefined`, even if you
-omit `header`.
+Put all claims inside `payload`. A top-level `payload` key selects this wrapper
+form, even if you omit `header`. If that key is `undefined`, or is `null`
+beside a header with a value, and there are no keys besides `payload` and
+`header`, `encode` returns a `JWTError` with the message
+`The key and payload are mandatory!`.
 
-In this form, only `header` may sit beside `payload`. Any other key that
+`encode` signs the whole object as claims when:
+
+- it has no `payload` key
+- it is `{ payload: null }` without a header
+- `payload` is `null` or `undefined` beside any key other than `header`
+
+In the wrapper form, only `header` may sit beside `payload`. Any other key that
 `Object.keys` lists, even one set to `undefined`, returns a `JWTError` with
 the message `Only a header is allowed beside the payload key!`. Pass the
 algorithm as the third argument, and put claims such as `exp` inside
 `payload`.
+
+`header` must be a plain object such as `{ kid }` or `{}`, or another object with
+enumerable fields of its own. Text, arrays, functions, and other objects without
+such fields, such as a `Map` or a `Date`, return a `JWTError` with the message
+`The header must be a plain object!`. Only the header's own enumerable fields
+are signed, so private fields and getters on a class are left out. Any falsy
+header, such as `undefined`, `null` or `""`, means no custom header.
 
 `encode` sets `typ: "JWT"` and the selected `alg` after merging custom
 fields. If a `toJSON` method replaces the header, the serialized result
@@ -102,8 +117,9 @@ After validation, `encode` serializes the selected payload once. If
 with the message `The payload is not JSON serializable!` and a null value.
 
 A `toJSON` method returning `null` produces valid JSON text `null`, which
-`encode` signs. Passing `null` directly as the data still fails the
-mandatory-input check. If serialization throws, the exception propagates.
+`encode` signs. Passing `null` directly as the data fails the mandatory-input
+check. So does a `null` payload beside a header with a value, unless there are
+other keys. If serialization throws, the exception propagates.
 Handle exceptions from circular references, BigInt values, getters and
 custom `toJSON` methods as well as checking the returned `error`.
 

@@ -76,9 +76,10 @@ export interface DecodeOptions {
 
 type Key = string | Buffer;
 
-interface PayloadWrapper {
+interface EncodeInput {
 	payload: unknown;
-	header?: Record<string, unknown>;
+	header?: unknown;
+	hasExtraKeys: boolean;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -116,15 +117,31 @@ function algorithmMatchesKey(alg: AlgorithmSpec, kind: KeyKind): boolean {
 	);
 }
 
-function isWrapper(value: unknown): value is PayloadWrapper {
-	return isPlainObject(value) && "payload" in value && value.payload != null;
+// Reads a wrapper's fields once each, so a changing getter can't skip a check.
+function readEncodeInput(data: unknown): EncodeInput {
+	const claims = { payload: data, hasExtraKeys: false };
+	if (!isPlainObject(data) || !("payload" in data)) return claims;
+
+	const { payload } = data;
+	// Extra keys usually mean outside data was merged into the claims.
+	const hasExtraKeys = Object.keys(data).some(
+		(key) => key !== "payload" && key !== "header"
+	);
+	if (payload == null && hasExtraKeys) return claims;
+
+	const { header } = data;
+	if (payload === null && !header) return claims;
+	return { payload, header, hasExtraKeys };
 }
 
-// Extra keys usually mean outside data was merged into the claims.
-function hasExtraWrapperKeys(data: unknown): boolean {
+// Refuses objects such as a Map, whose contents would be lost when merged.
+function isHeaderObject(header: unknown): header is Record<string, unknown> {
+	if (!isPlainObject(header)) return false;
+	const prototype = Object.getPrototypeOf(header);
 	return (
-		isWrapper(data) &&
-		Object.keys(data).some((key) => key !== "payload" && key !== "header")
+		Object.keys(header).length > 0 ||
+		prototype === null ||
+		Object.getPrototypeOf(prototype) === null
 	);
 }
 
@@ -170,12 +187,7 @@ export function encode(
 	data: unknown,
 	algorithm: string = "HS256"
 ): EncodeResult {
-	const defaultHeader = { typ: "JWT", alg: algorithm };
-	const payload: unknown = isWrapper(data) ? data.payload : data;
-	const header: Record<string, unknown> =
-		isWrapper(data) && isPlainObject(data.header)
-			? { ...data.header, ...defaultHeader }
-			: defaultHeader;
+	const { payload, header, hasExtraKeys } = readEncodeInput(data);
 
 	const validationError = encodeValidations(key, payload);
 	if (validationError) return fail(validationError);
@@ -191,11 +203,19 @@ export function encode(
 		);
 	}
 
-	if (hasExtraWrapperKeys(data)) {
+	if (hasExtraKeys) {
 		return fail("Only a header is allowed beside the payload key!");
 	}
 
-	const headerJson = serializeHeader(header, resolved.name);
+	const customHeader = header || {};
+	if (!isHeaderObject(customHeader)) {
+		return fail("The header must be a plain object!");
+	}
+
+	const headerJson = serializeHeader(
+		{ ...customHeader, typ: "JWT", alg: algorithm },
+		resolved.name
+	);
 	if (headerJson === null) return fail("Unsupported JOSE header!");
 	const headerPart = encodeBase64Url(headerJson);
 	const payloadJson = JSON.stringify(payload);
