@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Compatibility
+
+- `decode` now returns a `JWTError` with the message
+  `The payload is not valid JSON!`, a null value and no header when the
+  signature is valid but the payload is not JSON. Previously, it returned a
+  null value without an error, exactly like a signed JSON `null`, which
+  remains valid. This affects callers that use `decode` only to check
+  signatures on content that is not JSON.
+
 ## 4.0.4
 
 ### Security and compatibility

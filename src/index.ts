@@ -215,8 +215,8 @@ export function decode(
 		return failDecode("The JWT should consist of three parts!");
 	}
 
-	const header = parseJSONOrNull(decodeBase64Url(parts[0] as string));
-	const payload = parseJSONOrNull(decodeBase64Url(parts[1] as string));
+	const header = parseJSON(decodeBase64Url(parts[0] as string));
+	const payload = parseJSON(decodeBase64Url(parts[1] as string));
 
 	if (!isPlainObject(header)) {
 		return failDecode("The algorithm is not supported!");
@@ -253,9 +253,12 @@ export function decode(
 		parts[2] as string
 	);
 	if (ok === null) return failDecode("Invalid PEM key!");
+	if (ok && payload === undefined) {
+		return failDecode("The payload is not valid JSON!");
+	}
 	return {
 		error: ok ? null : new JWTError("Invalid key!"),
-		value: payload,
+		value: payload ?? null,
 		header: header as JWTHeader,
 	};
 }
@@ -335,10 +338,11 @@ function decodeBase64Url(input: string): string {
 	return Buffer.from(input, "base64url").toString("utf8");
 }
 
-function parseJSONOrNull(input: string): unknown {
+/** Returns undefined for invalid JSON, so it differs from JSON null. */
+function parseJSON(input: string): unknown {
 	try {
 		return JSON.parse(input);
 	} catch {
-		return null;
+		return undefined;
 	}
 }

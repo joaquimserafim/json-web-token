@@ -180,9 +180,9 @@ Choose one expected algorithm per key from trusted configuration and
   keys and compares HMAC signatures using `crypto.timingSafeEqual`. If your
   secret matches the PEM rule, rotate it and reissue affected tokens.
 - **Verification failures.** Discard both `value` and `header` on error.
-  A key-family mismatch or `Invalid PEM key!` returns a null value and no
-  header. A failed signature check (`Invalid key!`) can still return
-  unverified data.
+  A key-family mismatch, `Invalid PEM key!` or `The payload is not valid JSON!`
+  returns a null value and no header. A failed signature check
+  (`Invalid key!`) can still return unverified data.
 - **Claims.** Check the payload shape and validate required claims such as
   `exp`, `nbf`, `iss` and `aud` in your application. JWT timestamps use
   [seconds since the Unix epoch](https://www.rfc-editor.org/rfc/rfc7519.html#section-2).

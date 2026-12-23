@@ -1880,3 +1880,59 @@ describe.each(
 		);
 	});
 });
+
+function signPayloadText(alg: string, text: string): string {
+	const input = [JSON.stringify({ typ: "JWT", alg }), text]
+		.map((part) => Buffer.from(part).toString("base64url"))
+		.join(".");
+	const signature =
+		alg === "RS256"
+			? sign("RSA-SHA256", Buffer.from(input), pem)
+			: createHmac(`sha${alg.slice(2)}`, secret)
+					.update(input)
+					.digest();
+	return `${input}.${signature.toString("base64url")}`;
+}
+
+describe.each([...hmacAlgorithms, "RS256"])("%s payload text", (alg) => {
+	const key = alg === "RS256" ? crt : secret;
+
+	it.each([
+		{ kind: "plain text", text: "plain text" },
+		{ kind: "an empty payload", text: "" },
+		{ kind: "cut-off JSON", text: '{"sub":"user-1' },
+		{ kind: "a nested JWT", text: signPayloadText("HS256", "{}") },
+	])("rejects $kind with a valid signature", ({ text }) => {
+		expectRejected(
+			decode(key, signPayloadText(alg, text)),
+			"The payload is not valid JSON!"
+		);
+	});
+
+	it.each(["null", "false", "0", '""', "[]", '{"sub":"user-1"}'])(
+		"control: accepts JSON %s",
+		(text) => {
+			expect(decode(key, signPayloadText(alg, text))).toEqual({
+				error: null,
+				value: JSON.parse(text),
+				header: { typ: "JWT", alg },
+			});
+		}
+	);
+
+	it("checks the signature before the payload", () => {
+		const [header, body] = signPayloadText(alg, "plain text").split(".");
+		const [, , signature] = signPayloadText(alg, "other text").split(".");
+		const result = decode(key, `${header}.${body}.${signature}`);
+		expectInvalidKey(result);
+		expect(result.value).toBeNull();
+		expect(result.header).toEqual({ typ: "JWT", alg });
+	});
+});
+
+it("reports an unusable PEM key before a payload that is not JSON", () => {
+	expectRejected(
+		decode(malformedPem, signPayloadText("RS256", "plain text")),
+		"Invalid PEM key!"
+	);
+});
