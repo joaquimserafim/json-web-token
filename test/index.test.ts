@@ -1,4 +1,4 @@
-import {
+import crypto, {
 	createHmac,
 	createPrivateKey,
 	createPublicKey,
@@ -11,6 +11,7 @@ import {
 	verify,
 } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assert, describe, expect, it, vi } from "vitest";
@@ -1675,5 +1676,207 @@ describe("payload serialization precedence", () => {
 			"Invalid PEM key!"
 		);
 		expect(toJSON).toHaveBeenCalledOnce();
+	});
+});
+
+// The tests below fail when a security check in src/index.ts is weakened.
+// They sign tokens with node:crypto, so encode cannot hide a decode fault.
+function signHmac(
+	key: string | Buffer,
+	alg: string,
+	header = JSON.stringify({ typ: "JWT", alg }),
+	claims: unknown = payload
+): string {
+	const input = [header, JSON.stringify(claims)]
+		.map((part) => Buffer.from(part).toString("base64url"))
+		.join(".");
+	const signature = createHmac(`sha${alg.slice(2)}`, key)
+		.update(input)
+		.digest("base64url");
+	return `${input}.${signature}`;
+}
+
+// Checks only the error: a failed signature may still return claims.
+function expectInvalidKey({ error }: { error: JWTError | null }): void {
+	expect(error).toBeInstanceOf(JWTError);
+	expect(error?.message).toBe("Invalid key!");
+}
+
+function flipBit(signature: string, index: number, bit: number): string {
+	const bytes = Buffer.from(signature, "base64url");
+	bytes.writeUInt8(bytes.readUInt8(index) ^ bit, index);
+	return bytes.toString("base64url");
+}
+
+const alteredSignatures: {
+	change: string;
+	alter: (signature: string) => string;
+}[] = [
+	{ change: "that is empty", alter: () => "" },
+	{ change: "without its last character", alter: (s) => s.slice(0, -1) },
+	{ change: "with a character added", alter: (s) => `${s}A` },
+	{ change: "with padding added", alter: (s) => `${s}=` },
+	{ change: "with a line break added", alter: (s) => `${s}\n` },
+	{ change: "with its first bit changed", alter: (s) => flipBit(s, 0, 0x80) },
+	{
+		change: "with its last bit changed",
+		alter: (s) => flipBit(s, Buffer.byteLength(s, "base64url") - 1, 1),
+	},
+	{
+		change: "starting with a multi-byte character",
+		alter: (s) => `é${s.slice(1)}`,
+	},
+];
+
+const hmacKeyCases = hmacAlgorithms.flatMap((alg) =>
+	keyForms(["secret", secret]).flatMap(({ form, key }) => [
+		{ alg, form, key, list: "no allowlist", options: undefined },
+		{ alg, form, key, list: "allowlist", options: { algorithms: [alg] } },
+	])
+);
+
+describe.each(hmacKeyCases)(
+	"altered $alg signature / $form key / $list",
+	({ alg, key, options }) => {
+		const token = signHmac(key, alg);
+		const start = token.lastIndexOf(".") + 1;
+
+		it("control: accepts the exact signature", () => {
+			expect(decode(key, token, options)).toMatchObject({
+				error: null,
+				value: payload,
+			});
+		});
+
+		it.each(alteredSignatures)(
+			"rejects a signature $change",
+			({ alter }) => {
+				const altered =
+					token.slice(0, start) + alter(token.slice(start));
+				expectInvalidKey(decode(key, altered, options));
+			}
+		);
+	}
+);
+
+describe("constant-time HMAC comparison", () => {
+	it.each([
+		{ kind: "valid", signer: secret, message: undefined },
+		{ kind: "wrong", signer: "another secret", message: "Invalid key!" },
+	])("uses timingSafeEqual for a $kind signature", ({ signer, message }) => {
+		const spy = vi.spyOn(crypto, "timingSafeEqual");
+		syncBuiltinESMExports();
+		try {
+			const { error } = decode(secret, signHmac(signer, "HS256"));
+			expect(error?.message).toBe(message);
+			expect(spy).toHaveBeenCalled();
+		} finally {
+			spy.mockRestore();
+			syncBuiltinESMExports();
+		}
+	});
+});
+
+describe("unusable headers on correctly signed tokens", () => {
+	it("control: accepts a header with only alg", () => {
+		const token = signHmac(secret, "HS256", '{"alg":"HS256"}');
+		expect(decode(secret, token).error).toBeNull();
+	});
+
+	it.each([
+		{ kind: "text that is not JSON", header: "not JSON" },
+		{ kind: "JSON null", header: "null" },
+		{ kind: "no alg", header: '{"typ":"JWT"}' },
+	])("rejects $kind", ({ header }) => {
+		expectRejected(
+			decode(secret, signHmac(secret, "HS256", header)),
+			"The algorithm is not supported!"
+		);
+	});
+});
+
+describe("unsigned alg: none token", () => {
+	it("rejects an empty signature", () => {
+		const signed = signHmac(secret, "HS256", '{"typ":"JWT","alg":"none"}');
+		const unsigned = signed.slice(0, signed.lastIndexOf(".") + 1);
+		expectRejected(
+			decode(secret, unsigned),
+			"The algorithm is not supported!"
+		);
+	});
+});
+
+describe("allowlist contents for an HS256 token", () => {
+	const token = signHmac(secret, "HS256");
+
+	it.each([
+		{ list: "HS256 first", algorithms: ["HS256", "HS512"] },
+		{ list: "HS256 last", algorithms: ["HS512", "HS256"] },
+	])("control: accepts $list", ({ algorithms }) => {
+		expect(decode(secret, token, { algorithms }).error).toBeNull();
+	});
+
+	it.each([
+		{ list: "an empty list", algorithms: [] },
+		{ list: "only HS512", algorithms: ["HS512"] },
+		{ list: "HS384 and HS512", algorithms: ["HS384", "HS512"] },
+	])("rejects $list", ({ algorithms }) => {
+		expectRejected(
+			decode(secret, token, { algorithms }),
+			"The algorithm is not in the allowlist."
+		);
+	});
+});
+
+describe("UTF-8 claims and headers", () => {
+	// The note encodes to "-" and "_", which standard base64 does not use.
+	const claims = { name: "José", city: "東京", note: "🔐 >>>???" };
+	const header = { kid: "clé", typ: "JWT", alg: "HS256" };
+	const token = signHmac(secret, "HS256", JSON.stringify(header), claims);
+
+	it("encode matches an independently signed token", () => {
+		expect(
+			encode(secret, { payload: claims, header: { kid: "clé" } })
+		).toEqual({ error: null, value: token });
+	});
+
+	it("decode reads an independently signed token", () => {
+		expect(decode(secret, token)).toEqual({
+			error: null,
+			value: claims,
+			header,
+		});
+	});
+});
+
+const longSecretStart = "s".repeat(199);
+
+describe.each(
+	hmacAlgorithms.flatMap((alg) => keyForms([alg, `${longSecretStart}a`]))
+)("$name with a 200-byte $form secret", ({ name: alg, key }) => {
+	it("control: accepts the same secret", () => {
+		expect(decode(key, signHmac(key, alg)).error).toBeNull();
+	});
+
+	it("rejects a secret that differs only in the last byte", () => {
+		expectInvalidKey(decode(key, signHmac(`${longSecretStart}b`, alg)));
+	});
+});
+
+describe.each(
+	keyForms(["certificate", `${"A line of text\n".repeat(80)}${crt}`])
+)("PEM $name after 80 lines of text / $form", ({ key }) => {
+	it("control: verifies RS256", () => {
+		expect(decode(key, rsaToken, rsaOnly)).toMatchObject({
+			error: null,
+			value: payload,
+		});
+	});
+
+	it("rejects an HS256 token signed with the certificate", () => {
+		expectRejected(
+			decode(key, signHmac(key, "HS256")),
+			"Algorithm/key mismatch: refusing to verify an HMAC signature with an asymmetric key."
+		);
 	});
 });

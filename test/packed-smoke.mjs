@@ -55,6 +55,17 @@ const rsSignature = sign("RSA-SHA256", Buffer.from(rsInput), privateKey);
 const rsToken = `${rsInput}.${rsSignature.toString("base64url")}`;
 const critInput = `${segment({ alg: "HS256", crit: [] })}.${segment(payload)}`;
 
+// Forged with the public key, or signed over different content.
+const forgedToken = `${hsInput}.${createHmac("sha256", publicKey).update(hsInput).digest("base64url")}`;
+const otherInput = `${segment(rsHeader)}.${segment({ sub: "other" })}`;
+const wrongHsToken = `${hsInput}.${hmac(otherInput)}`;
+const wrongRsSignature = sign(
+	"RSA-SHA256",
+	Buffer.from(otherInput),
+	privateKey
+);
+const wrongRsToken = `${rsInput}.${wrongRsSignature.toString("base64url")}`;
+
 function check(api) {
 	const { encode, decode, getAlgorithms, JWTError } = api;
 	assert.deepEqual(Object.keys(api).sort(), [
@@ -120,6 +131,22 @@ function check(api) {
 	assert.equal(padded.error.message, "Invalid key!");
 	assert.deepEqual(padded.header, rsHeader);
 	assert.deepEqual(padded.value, payload);
+
+	function rejectedSignature({ error }) {
+		assert.ok(error instanceof JWTError);
+		assert.equal(error.message, "Invalid key!");
+	}
+
+	rejected(
+		decode(publicKey, forgedToken),
+		"Algorithm/key mismatch: refusing to verify an HMAC signature with an asymmetric key."
+	);
+	rejectedSignature(decode(secret, wrongHsToken));
+	rejectedSignature(decode(publicKey, wrongRsToken));
+	rejected(
+		decode(secret, hsToken, { algorithms: ["HS512"] }),
+		"The algorithm is not in the allowlist."
+	);
 
 	rejected(
 		encode(new Uint8Array(secret), payload),
