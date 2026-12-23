@@ -58,11 +58,11 @@
 	},
 	"homepage": "https://github.com/joaquimserafim/json-web-token#readme",
 	"devDependencies": {
-		"@biomejs/biome": "^2.4.15",
-		"@types/node": "^25.9.1",
-		"@vitest/coverage-v8": "^4.1.12",
-		"tsup": "^8.5.1",
+		"@biomejs/biome": "^2.6.11",
+		"@types/node": "^26.6.12",
+		"@vitest/coverage-v8": "^5.1.2",
+		"tsup": "^9.0.0",
 		"typescript": "^6.0.3",
-		"vitest": "^4.1.12"
+		"vitest": "^5.1.2"
 	}
 }

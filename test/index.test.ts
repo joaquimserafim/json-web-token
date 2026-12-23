@@ -243,40 +243,41 @@ function expectUnsupported(result: {
 describe.each([
 	{ family: "secret", signingKey: secret, verificationKey: secret },
 	{ family: "PEM", signingKey: pem, verificationKey: crt },
-])("algorithm resolution with a $family key", ({
-	signingKey,
-	verificationKey,
-}) => {
-	describe.each(
-		Object.getOwnPropertyNames(Object.prototype)
-	)("inherited algorithm %s", (alg) => {
-		const token = tokenWithAlgorithm(alg);
+])(
+	"algorithm resolution with a $family key",
+	({ signingKey, verificationKey }) => {
+		describe.each(Object.getOwnPropertyNames(Object.prototype))(
+			"inherited algorithm %s",
+			(alg) => {
+				const token = tokenWithAlgorithm(alg);
 
-		it("encode rejects the inherited name", () => {
-			expectUnsupported(encode(signingKey, payload, alg));
-		});
+				it("encode rejects the inherited name", () => {
+					expectUnsupported(encode(signingKey, payload, alg));
+				});
 
-		it("decode rejects it without an allowlist", () => {
-			expectUnsupported(decode(verificationKey, token));
-		});
+				it("decode rejects it without an allowlist", () => {
+					expectUnsupported(decode(verificationKey, token));
+				});
 
-		it("decode rejects it before an RS256-only allowlist", () => {
-			expectUnsupported(
-				decode(verificationKey, token, {
-					algorithms: ["RS256"],
-				})
-			);
-		});
+				it("decode rejects it before an RS256-only allowlist", () => {
+					expectUnsupported(
+						decode(verificationKey, token, {
+							algorithms: ["RS256"],
+						})
+					);
+				});
 
-		it("decode rejects it even when explicitly allowed", () => {
-			expectUnsupported(
-				decode(verificationKey, token, {
-					algorithms: ["RS256", alg],
-				})
-			);
-		});
-	});
-});
+				it("decode rejects it even when explicitly allowed", () => {
+					expectUnsupported(
+						decode(verificationKey, token, {
+							algorithms: ["RS256", alg],
+						})
+					);
+				});
+			}
+		);
+	}
+);
 
 describe("algorithm validation order", () => {
 	it("rejects non-string algorithms without coercing them to HS256", () => {
@@ -312,21 +313,24 @@ describe("supported algorithm signatures", () => {
 		["HS256", "sha256"],
 		["HS384", "sha384"],
 		["HS512", "sha512"],
-	])("verifies %s independently with string and binary secrets", (alg, hash) => {
-		for (const key of [secret, Buffer.from([0, 0xff, 1, 2])]) {
-			const { token, input, signature } = inspectToken(
-				encode(key, payload, alg).value,
-				alg
-			);
-			expect(signature).toBe(
-				createHmac(hash, key).update(input).digest("base64url")
-			);
-			expect(decode(key, token)).toMatchObject({
-				error: null,
-				value: payload,
-			});
+	])(
+		"verifies %s independently with string and binary secrets",
+		(alg, hash) => {
+			for (const key of [secret, Buffer.from([0, 0xff, 1, 2])]) {
+				const { token, input, signature } = inspectToken(
+					encode(key, payload, alg).value,
+					alg
+				);
+				expect(signature).toBe(
+					createHmac(hash, key).update(input).digest("base64url")
+				);
+				expect(decode(key, token)).toMatchObject({
+					error: null,
+					value: payload,
+				});
+			}
 		}
-	});
+	);
 
 	it("defaults to HS256", () => {
 		expect(encode(secret, payload)).toEqual(
@@ -645,16 +649,15 @@ describe("runtime key and token inputs", () => {
 		);
 	});
 
-	it.each([
-		" ",
-		"only.two",
-		"one.two.three.four",
-	])("preserves the token shape error for %j", (text) => {
-		expectRejected(
-			decode(key, text),
-			"The JWT should consist of three parts!"
-		);
-	});
+	it.each([" ", "only.two", "one.two.three.four"])(
+		"preserves the token shape error for %j",
+		(text) => {
+			expectRejected(
+				decode(key, text),
+				"The JWT should consist of three parts!"
+			);
+		}
+	);
 
 	it("checks the algorithm for a three-part token", () => {
 		expectRejected(
@@ -706,44 +709,46 @@ const validPemCases = [
 		.map((entry) => ({ role, canonical, ...entry }))
 );
 
-describe.each(validPemCases)("valid PEM $role / $name / $form", ({
-	role,
-	canonical,
-	key,
-}) => {
-	it("accepts the equivalent key for RS256", () => {
-		if (role === "private key") {
-			expect(
-				createPrivateKey(key).equals(createPrivateKey(canonical))
-			).toBe(true);
-			const result = encode(key, payload, "RS256");
-			expect(result.error).toBeNull();
-			const { input, signature } = inspectToken(result.value, "RS256");
-			expect(input).toBe(rsaInput);
-			expect(
-				verify(
-					"RSA-SHA256",
-					Buffer.from(input),
-					publicPem,
-					Buffer.from(signature, "base64url")
-				)
-			).toBe(true);
-		} else {
-			expect(
-				createPublicKey(key).equals(createPublicKey(canonical))
-			).toBe(true);
-			for (const options of [undefined, rsaOnly]) {
-				expect(decode(key, rsaToken, options)).toEqual({
-					error: null,
-					value: payload,
-					header: rsaHeader,
-				});
+describe.each(validPemCases)(
+	"valid PEM $role / $name / $form",
+	({ role, canonical, key }) => {
+		it("accepts the equivalent key for RS256", () => {
+			if (role === "private key") {
+				expect(
+					createPrivateKey(key).equals(createPrivateKey(canonical))
+				).toBe(true);
+				const result = encode(key, payload, "RS256");
+				expect(result.error).toBeNull();
+				const { input, signature } = inspectToken(
+					result.value,
+					"RS256"
+				);
+				expect(input).toBe(rsaInput);
+				expect(
+					verify(
+						"RSA-SHA256",
+						Buffer.from(input),
+						publicPem,
+						Buffer.from(signature, "base64url")
+					)
+				).toBe(true);
+			} else {
+				expect(
+					createPublicKey(key).equals(createPublicKey(canonical))
+				).toBe(true);
+				for (const options of [undefined, rsaOnly]) {
+					expect(decode(key, rsaToken, options)).toEqual({
+						error: null,
+						value: payload,
+						header: rsaHeader,
+					});
+				}
 			}
-		}
-	});
+		});
 
-	testHmacRejection(key);
-});
+		testHmacRejection(key);
+	}
+);
 
 const incompletePem = "-----BEGIN ";
 const malformedPem =
@@ -836,50 +841,52 @@ describe.each([
 	const privateKey = pair.privateKey.export({ type: "pkcs8", format: "pem" });
 	const publicKey = pair.publicKey.export({ type: "spki", format: "pem" });
 
-	it.each(
-		keyForms(["private", privateKey.toString()])
-	)("rejects a $form before signing", ({ key }) => {
-		expect(createPrivateKey(key).asymmetricKeyType).toBe(type);
-		const spy = vi.spyOn(Sign.prototype, "sign");
-		try {
-			expect(encode(pem, payload, "RS256")).toEqual({
-				error: null,
-				value: rsaToken,
-			});
-			expect(spy).toHaveBeenCalledOnce();
-			spy.mockClear();
-			const result = encode(key, payload, "RS256");
-			expect.soft(spy.mock.calls.length).toBe(0);
-			expectRejected(result, "Invalid PEM key!");
-		} finally {
-			spy.mockRestore();
-		}
-	});
-
-	describe.each([
-		{ mode: "default", options: undefined },
-		{ mode: "RS256 only", options: rsaOnly },
-	])("$mode", ({ options }) => {
-		it.each(
-			keyForms(["public", publicKey.toString()])
-		)("rejects a $form before verification", ({ key }) => {
-			expect(createPublicKey(key).asymmetricKeyType).toBe(type);
-			const spy = vi.spyOn(Verify.prototype, "verify");
+	it.each(keyForms(["private", privateKey.toString()]))(
+		"rejects a $form before signing",
+		({ key }) => {
+			expect(createPrivateKey(key).asymmetricKeyType).toBe(type);
+			const spy = vi.spyOn(Sign.prototype, "sign");
 			try {
-				expect(decode(publicPem, rsaToken, options)).toEqual({
+				expect(encode(pem, payload, "RS256")).toEqual({
 					error: null,
-					value: payload,
-					header: rsaHeader,
+					value: rsaToken,
 				});
 				expect(spy).toHaveBeenCalledOnce();
 				spy.mockClear();
-				const result = decode(key, rsaToken, options);
+				const result = encode(key, payload, "RS256");
 				expect.soft(spy.mock.calls.length).toBe(0);
 				expectRejected(result, "Invalid PEM key!");
 			} finally {
 				spy.mockRestore();
 			}
-		});
+		}
+	);
+
+	describe.each([
+		{ mode: "default", options: undefined },
+		{ mode: "RS256 only", options: rsaOnly },
+	])("$mode", ({ options }) => {
+		it.each(keyForms(["public", publicKey.toString()]))(
+			"rejects a $form before verification",
+			({ key }) => {
+				expect(createPublicKey(key).asymmetricKeyType).toBe(type);
+				const spy = vi.spyOn(Verify.prototype, "verify");
+				try {
+					expect(decode(publicPem, rsaToken, options)).toEqual({
+						error: null,
+						value: payload,
+						header: rsaHeader,
+					});
+					expect(spy).toHaveBeenCalledOnce();
+					spy.mockClear();
+					const result = decode(key, rsaToken, options);
+					expect.soft(spy.mock.calls.length).toBe(0);
+					expectRejected(result, "Invalid PEM key!");
+				} finally {
+					spy.mockRestore();
+				}
+			}
+		);
 	});
 });
 
@@ -976,15 +983,16 @@ describe("RS256 signature encoding", () => {
 					}
 				});
 
-				it.each(equivalents)("rejects equivalent bytes with $kind", ({
-					text,
-				}) => {
-					expect(text === canonical).toBe(false);
-					expect(Buffer.from(text, "base64url").equals(bytes)).toBe(
-						true
-					);
-					expectInvalidSignature(text);
-				});
+				it.each(equivalents)(
+					"rejects equivalent bytes with $kind",
+					({ text }) => {
+						expect(text === canonical).toBe(false);
+						expect(
+							Buffer.from(text, "base64url").equals(bytes)
+						).toBe(true);
+						expectInvalidSignature(text);
+					}
+				);
 
 				it("rejects invalid syntax with different decoded bytes", () => {
 					const text = `=${canonical}`;
@@ -1592,24 +1600,24 @@ describe.each([
 		it.each([
 			{ name: "getter", failure: new Error("getter failed") },
 			{ name: "toJSON", failure: new TypeError("hook failed") },
-		])("propagates the original $name exception once", ({
-			name,
-			failure,
-		}) => {
-			const hook = vi.fn(() => {
-				throw failure;
-			});
-			const withGetter = {
-				get field() {
-					return hook();
-				},
-			};
-			const value = name === "getter" ? withGetter : { toJSON: hook };
-			expect(() => encode(key, data(value), alg)).toThrow(
-				expect.toSatisfy((error) => error === failure)
-			);
-			expect(hook).toHaveBeenCalledOnce();
-		});
+		])(
+			"propagates the original $name exception once",
+			({ name, failure }) => {
+				const hook = vi.fn(() => {
+					throw failure;
+				});
+				const withGetter = {
+					get field() {
+						return hook();
+					},
+				};
+				const value = name === "getter" ? withGetter : { toJSON: hook };
+				expect(() => encode(key, data(value), alg)).toThrow(
+					expect.toSatisfy((error) => error === failure)
+				);
+				expect(hook).toHaveBeenCalledOnce();
+			}
+		);
 	});
 
 	it("keeps null payload properties and unwraps only once", () => {
