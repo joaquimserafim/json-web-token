@@ -237,6 +237,10 @@ Choose one expected algorithm per key from trusted configuration and
   Signing and verification now reject RSA-PSS-only keys and non-RSA keys
   such as EC with `Invalid PEM key!`. If you used these keys with RS256,
   switch to a compatible RSA key pair and reissue affected tokens.
+- **Certificates.** `decode` uses only the public key in a certificate. It does
+  not check the certificate's validity dates, issuer or revocation status, so
+  an expired certificate still verifies tokens. Check the certificate before
+  you pass it to `decode`.
 - **PEM detection.** For strings and Buffers, the library reserves the
   case-sensitive bytes `-----BEGIN` followed by an ASCII space at the start
   of the key or after LF, CRLF or CR. A line may start with JavaScript
