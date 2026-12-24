@@ -6,7 +6,7 @@ import {
 	sign,
 	verify,
 } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -29,6 +29,14 @@ assert.equal(
 	realpathSync(require.resolve("json-web-token")),
 	join(dist, "index.cjs")
 );
+
+// If the key type named Buffer directly, TypeScript could accept any key.
+const keyType =
+	"type NodeBuffer = typeof globalThis extends { Buffer: { isBuffer(value: unknown): value is infer B; }; } ? B : never; type Key = string | NodeBuffer;";
+for (const file of ["index.d.mts", "index.d.cts"]) {
+	const types = readFileSync(join(dist, file), "utf8").replace(/\s+/g, " ");
+	assert.ok(types.includes(keyType), file);
+}
 
 const secret = randomBytes(32);
 const { privateKey, publicKey } = generateKeyPairSync("rsa", {

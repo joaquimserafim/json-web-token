@@ -2935,3 +2935,20 @@ describe.each([
 		expectRejected(decodeWithOptions(options, key, token), optionError);
 	});
 });
+
+// Vitest doesn't check types. The type check fails if one of these breaks.
+describe("types for strict TypeScript users", () => {
+	it("accepts a readonly list of algorithms", () => {
+		const algorithms = ["HS512"] as const;
+		expect(decode(secret, hs512Token, { algorithms }).error).toBeNull();
+	});
+
+	it("control: refuses a number as the key", () => {
+		// @ts-expect-error A key must be a string or a Buffer.
+		const encoded = encode(42, payload);
+		expectRejected(encoded, "The key and payload are mandatory!");
+		// @ts-expect-error A key must be a string or a Buffer.
+		const decoded = decode(42, hs512Token);
+		expectRejected(decoded, "The key and token are mandatory!");
+	});
+});

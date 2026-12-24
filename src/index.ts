@@ -72,10 +72,17 @@ export interface DecodeOptions {
 	 * every token, and an unusable value such as `null` returns an error.
 	 * The key-type vs algorithm-type guard runs regardless of this option.
 	 */
-	algorithms?: string[];
+	algorithms?: readonly string[];
 }
 
-type Key = string | Buffer;
+// Node's Buffer type, or never when the project doesn't load Node's types.
+// Naming Buffer directly would let TypeScript accept any key there.
+type NodeBuffer = typeof globalThis extends {
+	Buffer: { isBuffer(value: unknown): value is infer B };
+}
+	? B
+	: never;
+type Key = string | NodeBuffer;
 
 interface EncodeInput {
 	payload: unknown;

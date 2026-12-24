@@ -22,6 +22,10 @@ pnpm add json-web-token
 yarn add json-web-token
 ```
 
+To pass a `Buffer` as the key in TypeScript, install `@types/node`. In
+TypeScript 6 or later, or if your `tsconfig.json` already sets `types`, also
+add `"node"` to `types`.
+
 ## Quick start
 
 This example generates a fresh HS256 key for one run. In production,
@@ -39,7 +43,7 @@ const secret = randomBytes(32);
 const payload = { iss: "me", aud: "you", iat: Math.floor(Date.now() / 1000) };
 
 const { error, value: token } = encode(secret, payload);
-if (error) throw error;
+if (error || token === null) throw error;
 
 const { error: verifyError, value: decoded, header } = decode(secret, token, {
   algorithms: ["HS256"],
@@ -47,6 +51,9 @@ const { error: verifyError, value: decoded, header } = decode(secret, token, {
 if (verifyError) throw verifyError;
 console.log(decoded, header);
 ```
+
+`token` is `null` only when there is an `error`. Strict TypeScript needs the
+`token === null` check to know that `token` is text.
 
 Check `error` before using the result. On any error, discard all returned
 data, including `value` and `header`. In a request handler, reject the request
@@ -66,7 +73,7 @@ const { error: signError, value: customToken } = encode(signingKey, {
   payload: { iss: "me", aud: "you" },
   header: { kid: "my-key-id" },
 }, "HS512");
-if (signError) throw signError;
+if (signError || customToken === null) throw signError;
 
 const verified = decode(signingKey, customToken, { algorithms: ["HS512"] });
 if (verified.error) throw verified.error;
@@ -176,8 +183,8 @@ function decode(
 ): DecodeResult;
 
 interface DecodeOptions {
-  algorithms?: string[];        // optional allowlist; rejects header.alg outside the list
-                                // undefined: no restriction; []: rejects everything
+  algorithms?: readonly string[]; // optional allowlist; rejects header.alg outside the list
+                                  // undefined: no restriction; []: rejects everything
 }
 
 function getAlgorithms(): string[];   // ["HS256","HS384","HS512","RS256"]
