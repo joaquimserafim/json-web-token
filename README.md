@@ -188,7 +188,7 @@ interface DecodeOptions {
                                   // undefined: no restriction; []: rejects everything
 }
 
-function getAlgorithms(): string[];   // ["HS256","HS384","HS512","RS256"]
+function getAlgorithms(): ("HS256" | "HS384" | "HS512" | "RS256")[];
 class    JWTError extends Error { }
 ```
 
