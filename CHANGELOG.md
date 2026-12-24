@@ -62,6 +62,32 @@
   - Other objects with no enumerable fields of their own, such as a class that
     keeps its data in private fields. Build a plain object from them. An empty
     `{}` still works.
+- `decode` now returns a `JWTError` for unusable options such as those below.
+  Previously, most of them applied no algorithm restriction. The messages are
+  `The options must be a plain object!`,
+  `The algorithms option must be an array!` and
+  `Use the algorithms option, not algorithm!`. The check that the key type
+  matches the algorithm always applied and has not changed. For example, these
+  calls succeeded before and now fail:
+  - `algorithms` set to `null`, `""`, `false` or `0`. Pass a list, or
+    `undefined` for no restriction.
+  - `algorithms` set to an object with its own `includes` method, including a
+    `String` object. Pass a list of names, such as `["HS256"]`.
+  - An algorithm or a list as the third argument, such as
+    `decode(key, token, ["HS256"])`. Pass `{ algorithms: ["HS256"] }`.
+  - Any other third argument that is not an object, such as `false`. Leave it
+    out for no restriction. For a class or function with an `algorithms`
+    property, pass `{ algorithms: Config.algorithms }` to keep its restriction.
+  - `tokens.map(decode.bind(null, key))`, because `map` passes the index as the
+    options. Use `tokens.map((token) => decode(key, token))`.
+  - `{ algorithm: "HS256" }`. Pass `{ algorithms: ["HS256"] }`.
+  - A `Set`, `Map`, promise or other object with no fields of its own as the
+    options, unless it has an `algorithms` value. Pass a plain object, and
+    `await` a promise first. An empty `{}` still works.
+
+  `null` options, and `algorithms` values such as `true` or a `Set`, used to
+  throw a `TypeError`. They now return one of these errors, so code that only
+  catches exceptions must also check `error`.
 
 ## 4.0.4
 

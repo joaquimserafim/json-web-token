@@ -136,6 +136,30 @@ if (result.error) throw result.error;
 Choose the expected algorithm from trusted configuration. The verifier
 rejects unsupported or excluded algorithms before checking the signature.
 
+- `algorithms: undefined`, or no options, means no restriction.
+- `algorithms: []` rejects every token.
+- Unusable values return a `JWTError`. Examples are options that are `null`,
+  text or a list, and `algorithms` set to `null`, `false` or a `Set`. So does
+  `algorithm` used instead of `algorithms`.
+- Other option names, such as `issuer`, are ignored. `decode` does not check
+  claims.
+
+A missing setting is `undefined`, so it removes the restriction. If the list
+comes from configuration, check it when your application starts. A misspelled
+algorithm name would otherwise reject valid tokens.
+
+```js
+import { getAlgorithms } from "json-web-token";
+
+const { algorithms } = config;
+const supported = getAlgorithms();
+const isUsable =
+  Array.isArray(algorithms) &&
+  algorithms.length > 0 &&
+  algorithms.every((name) => supported.some((known) => known === name));
+if (!isUsable) throw new Error("Set algorithms to a list of supported names");
+```
+
 ## API
 
 ```ts
@@ -153,6 +177,7 @@ function decode(
 
 interface DecodeOptions {
   algorithms?: string[];        // optional allowlist; rejects header.alg outside the list
+                                // undefined: no restriction; []: rejects everything
 }
 
 function getAlgorithms(): string[];   // ["HS256","HS384","HS512","RS256"]
@@ -189,8 +214,9 @@ Choose one expected algorithm per key from trusted configuration and
 ## Security notes
 
 - **Algorithm selection.** Pin the expected algorithm for each key with
-  `decode`'s `algorithms` option. Both entry points reject `none` and unknown
-  algorithm names.
+  `decode`'s `algorithms` option. A missing list means no restriction, so
+  [check your configuration](#locking-decode-to-a-specific-algorithm) at
+  startup. Both entry points reject `none` and unknown algorithm names.
 - **Claims from outside data.** Always use `encode(key, { payload: claims })`
   when claim names can come from outside your code. The error for extra keys
   beside `payload` is a safety net, not full protection. If your code adds no

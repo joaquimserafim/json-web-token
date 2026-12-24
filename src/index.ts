@@ -68,8 +68,9 @@ export interface DecodeOptions {
 	/**
 	 * Optional whitelist of acceptable algorithms (e.g. `["RS256"]`).
 	 * When provided, `decode` rejects any token whose `header.alg` is
-	 * not in the list. The key-type vs algorithm-type guard runs
-	 * regardless of this option.
+	 * not in the list. `undefined` means no restriction, `[]` rejects
+	 * every token, and an unusable value such as `null` returns an error.
+	 * The key-type vs algorithm-type guard runs regardless of this option.
 	 */
 	algorithms?: string[];
 }
@@ -134,12 +135,12 @@ function readEncodeInput(data: unknown): EncodeInput {
 	return { payload, header, hasExtraKeys };
 }
 
-// Refuses objects such as a Map, whose contents would be lost when merged.
-function isHeaderObject(header: unknown): header is Record<string, unknown> {
-	if (!isPlainObject(header)) return false;
-	const prototype = Object.getPrototypeOf(header);
+// Refuses objects such as a Map, whose contents can't be read as fields.
+function isFieldObject(value: unknown): value is Record<string, unknown> {
+	if (!isPlainObject(value)) return false;
+	const prototype = Object.getPrototypeOf(value);
 	return (
-		Object.keys(header).length > 0 ||
+		Object.keys(value).length > 0 ||
 		prototype === null ||
 		Object.getPrototypeOf(prototype) === null
 	);
@@ -208,7 +209,7 @@ export function encode(
 	}
 
 	const customHeader = header || {};
-	if (!isHeaderObject(customHeader)) {
+	if (!isFieldObject(customHeader)) {
 		return fail("The header must be a plain object!");
 	}
 
@@ -227,6 +228,29 @@ export function encode(
 	const signature = sign(algSpec, key, signingInput);
 	if (signature === null) return fail("Invalid PEM key!");
 	return { error: null, value: `${signingInput}.${signature}` };
+}
+
+// Returns the reason to refuse the algorithm, or null when it is allowed.
+function checkAllowlist(options: unknown, name: AlgorithmName): string | null {
+	if (!isPlainObject(options)) return "The options must be a plain object!";
+
+	const { algorithms } = options;
+	if (algorithms === undefined) {
+		if (!isFieldObject(options))
+			return "The options must be a plain object!";
+		return options.algorithm === undefined
+			? null
+			: "Use the algorithms option, not algorithm!";
+	}
+
+	// Text still works for existing callers, but only a list is documented.
+	const isText = typeof algorithms === "string" && algorithms.length > 0;
+	if (!isText && !Array.isArray(algorithms)) {
+		return "The algorithms option must be an array!";
+	}
+	return algorithms.includes(name)
+		? null
+		: "The algorithm is not in the allowlist.";
 }
 
 export function decode(
@@ -256,9 +280,8 @@ export function decode(
 	const resolved = resolveAlgorithm(header.alg);
 	if (!resolved) return failDecode("The algorithm is not supported!");
 
-	if (options.algorithms && !options.algorithms.includes(resolved.name)) {
-		return failDecode("The algorithm is not in the allowlist.");
-	}
+	const allowlistError = checkAllowlist(options, resolved.name);
+	if (allowlistError) return failDecode(allowlistError);
 
 	// CVE-2023-48238 fix: refuse to verify when the algorithm family
 	// disagrees with the key kind. This blocks the classic RS256→HS256

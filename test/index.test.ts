@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { assert, describe, expect, it, vi } from "vitest";
 import {
+	type DecodeOptions,
 	decode,
 	encode,
 	getAlgorithms,
@@ -2665,5 +2666,272 @@ describe("changing wrapper getters", () => {
 		);
 		expectRejected(encode(secret, data), headerError);
 		expect(reads).toEqual(["payload", "header"]);
+	});
+});
+
+const hs512Token = signHmac(secret, "HS512");
+const optionsError = "The options must be a plain object!";
+const optionNameError = "Use the algorithms option, not algorithm!";
+const algorithmsError = "The algorithms option must be an array!";
+const allowlistError = "The algorithm is not in the allowlist.";
+
+class PrivateAlgorithms {
+	readonly #algorithms: string[];
+
+	constructor(algorithms: string[]) {
+		this.#algorithms = algorithms;
+	}
+
+	get algorithms(): string[] {
+		return this.#algorithms;
+	}
+}
+
+class PrivateList {
+	readonly #names = ["HS256"];
+
+	get names(): string[] {
+		return this.#names;
+	}
+}
+
+class IssuerOptions {
+	readonly issuer = "me";
+}
+
+// Untyped callers can pass anything as the options.
+function decodeWithOptions(
+	options: unknown,
+	key: string = secret,
+	token: string = hs512Token
+): ReturnType<typeof decode> {
+	return decode(key, token, options as DecodeOptions);
+}
+
+describe("unusable decode options", () => {
+	it.each([
+		{ name: "null", options: null },
+		{ name: "text", options: "HS512" },
+		{ name: "empty text", options: "" },
+		{ name: "a list", options: ["HS512"] },
+		{ name: "an empty list", options: [] },
+		{ name: "0", options: 0 },
+		{ name: "an index", options: 1 },
+		{ name: "false", options: false },
+		{ name: "true", options: true },
+		{ name: "a function", options: () => ({ algorithms: ["HS512"] }) },
+		{
+			name: "a function with algorithms",
+			options: Object.assign(() => null, { algorithms: ["HS512"] }),
+		},
+		{
+			name: "a list with algorithms",
+			options: Object.assign([], { algorithms: ["HS512"] }),
+		},
+		{
+			name: "only an inherited algorithm",
+			options: Object.create({ algorithm: "HS512" }),
+		},
+		{ name: "a Set", options: new Set(["HS512"]) },
+		{ name: "a Map", options: new Map([["algorithms", ["HS512"]]]) },
+		{ name: "a Date", options: new Date(0) },
+		{ name: "a promise", options: Promise.resolve({}) },
+		{ name: "a class with private fields", options: new PrivateList() },
+	])("refuses $name as the options", ({ options }) => {
+		expectRejected(decodeWithOptions(options), optionsError);
+	});
+
+	it.each([
+		{ algorithm: "HS512" },
+		{ algorithm: ["HS512"] },
+		{ algorithm: null },
+		{ algorithm: "" },
+		{ algorithm: false },
+		{ algorithms: undefined, algorithm: "HS512" },
+	])("refuses the misspelled option in %j", (options) => {
+		expectRejected(decodeWithOptions(options), optionNameError);
+	});
+
+	it.each([
+		{ name: "null", algorithms: null },
+		{ name: "empty text", algorithms: "" },
+		{ name: "false", algorithms: false },
+		{ name: "true", algorithms: true },
+		{ name: "0", algorithms: 0 },
+		{ name: "NaN", algorithms: Number.NaN },
+		{ name: "1", algorithms: 1 },
+		{ name: "an object", algorithms: {} },
+		{ name: "a Set", algorithms: new Set(["HS512"]) },
+		{
+			name: "an object with includes",
+			algorithms: { includes: () => true },
+		},
+		{ name: "a String object", algorithms: Object("HS512") },
+		{ name: "a function", algorithms: () => ["HS512"] },
+	])("refuses $name as algorithms", ({ algorithms }) => {
+		expectRejected(decodeWithOptions({ algorithms }), algorithmsError);
+	});
+
+	it("refuses an inherited misspelled option beside another field", () => {
+		const inherited = Object.create({ algorithm: "HS512" });
+		const options = Object.assign(inherited, { issuer: "me" });
+		expectRejected(decodeWithOptions(options), optionNameError);
+	});
+
+	it("reports unusable algorithms before a misspelled option", () => {
+		const options = { algorithms: null, algorithm: "HS512" };
+		expectRejected(decodeWithOptions(options), algorithmsError);
+	});
+});
+
+describe("usable decode options", () => {
+	it("control: accepts a token without options", () => {
+		expect(decode(secret, hs512Token).error).toBeNull();
+	});
+
+	it.each([
+		{ name: "undefined", options: undefined },
+		{ name: "{}", options: {} },
+		{ name: "undefined algorithms", options: { algorithms: undefined } },
+		{ name: "undefined algorithm", options: { algorithm: undefined } },
+		{ name: "only another name", options: { issuer: "me" } },
+		{ name: "a class with another field", options: new IssuerOptions() },
+		{ name: "another case", options: { Algorithms: ["HS256"] } },
+		{ name: "no prototype", options: Object.create(null) },
+		{ name: "another realm", options: runInNewContext("({})") },
+	])("control: applies no restriction for $name", ({ options }) => {
+		const { error, value } = decodeWithOptions(options);
+		expect(error).toBeNull();
+		expect(value).toEqual(payload);
+	});
+
+	it.each([
+		{ name: "a list", make: (name: string) => ({ algorithms: [name] }) },
+		{
+			name: "a list beside another name",
+			make: (name: string) => ({ algorithms: [name], issuer: "me" }),
+		},
+		{
+			name: "a list beside algorithm",
+			make: (name: string) => ({
+				algorithms: [name],
+				algorithm: "HS512",
+			}),
+		},
+		{ name: "text", make: (name: string) => ({ algorithms: name }) },
+		{
+			name: "text with two names",
+			make: (name: string) => ({ algorithms: `HS384,${name}` }),
+		},
+		{
+			name: "a list with null",
+			make: (name: string) => ({ algorithms: [null, name] }),
+		},
+		{
+			name: "a frozen list",
+			make: (name: string) =>
+				Object.freeze({ algorithms: Object.freeze([name]) }),
+		},
+		{
+			name: "options without a prototype",
+			make: (name: string) =>
+				Object.assign(Object.create(null), { algorithms: [name] }),
+		},
+		{
+			name: "an inherited list",
+			make: (name: string) => Object.create({ algorithms: [name] }),
+		},
+		{
+			name: "a class getter",
+			make: (name: string) => new PrivateAlgorithms([name]),
+		},
+		{
+			name: "a list from another realm",
+			make: (name: string) =>
+				runInNewContext("({ algorithms: [name] })", { name }),
+		},
+	])("control: $name still restricts", ({ make }) => {
+		expect(decodeWithOptions(make("HS512")).error).toBeNull();
+		expectRejected(decodeWithOptions(make("HS256")), allowlistError);
+	});
+
+	it.each([
+		[[]],
+		[["hs512"]],
+		[["HS"]],
+		[[""]],
+		[["HS512x"]],
+		[["HS512 "]],
+		[[["HS512"]]],
+	])("control: %j rejects an HS512 token", (algorithms) => {
+		expectRejected(decodeWithOptions({ algorithms }), allowlistError);
+	});
+
+	it.each([
+		{ first: ["HS256"], second: ["HS512"], message: allowlistError },
+		{ first: undefined, second: ["HS512"], message: undefined },
+		{ first: ["HS512"], second: [], message: undefined },
+		{ first: null, second: ["HS512"], message: algorithmsError },
+	])("reads algorithms only once: $first", ({ first, second, message }) => {
+		const read = vi
+			.fn<() => unknown>(() => second)
+			.mockReturnValueOnce(first);
+		const options = Object.defineProperty({}, "algorithms", { get: read });
+		expect(decodeWithOptions(options).error?.message).toBe(message);
+		expect(read).toHaveBeenCalledOnce();
+	});
+});
+
+describe.each([
+	{ kind: "null options", options: null, optionError: optionsError },
+	{
+		kind: "a misspelled option",
+		options: { algorithm: "HS256" },
+		optionError: optionNameError,
+	},
+	{
+		kind: "null algorithms",
+		options: { algorithms: null },
+		optionError: algorithmsError,
+	},
+])("order of the error for $kind", ({ options, optionError }) => {
+	it.each([
+		{
+			name: "an empty key",
+			key: "",
+			token: hs512Token,
+			message: "The key and token are mandatory!",
+		},
+		{
+			name: "a malformed token",
+			key: secret,
+			token: "only.two",
+			message: threePartsError,
+		},
+		{
+			name: "an unsupported algorithm",
+			key: secret,
+			token: tokenWithAlgorithm("none"),
+			message: "The algorithm is not supported!",
+		},
+	])("control: comes after $name", ({ key, token, message }) => {
+		expectRejected(decodeWithOptions(options, key, token), message);
+	});
+
+	it.each([
+		{ name: "a key of another kind", key: crt, token: hs512Token },
+		{
+			name: "an unsupported header",
+			key: secret,
+			token: signHmac(secret, "HS256", '{"alg":"HS256","crit":["ext"]}'),
+		},
+		{ name: "an invalid PEM key", key: malformedPem, token: rsaToken },
+		{
+			name: "a bad signature",
+			key: secret,
+			token: signHmac("another secret", "HS256"),
+		},
+	])("comes before $name", ({ key, token }) => {
+		expectRejected(decodeWithOptions(options, key, token), optionError);
 	});
 });
