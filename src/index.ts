@@ -75,13 +75,8 @@ export interface DecodeOptions {
 	algorithms?: readonly string[];
 }
 
-// Node's Buffer type, or never when the project doesn't load Node's types.
-// Naming Buffer directly would let TypeScript accept any key there.
-type NodeBuffer = typeof globalThis extends {
-	Buffer: { isBuffer(value: unknown): value is infer B };
-}
-	? B
-	: never;
+// A missing Buffer acts like any, which would accept any key, so drop it.
+type NodeBuffer = [0] extends [1 & Buffer] ? never : Buffer;
 type Key = string | NodeBuffer;
 
 interface EncodeInput {

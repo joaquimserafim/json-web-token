@@ -30,12 +30,15 @@ assert.equal(
 	join(dist, "index.cjs")
 );
 
-// If the key type named Buffer directly, TypeScript could accept any key.
+// A plain Buffer in the key type could let TypeScript accept any key.
 const keyType =
-	"type NodeBuffer = typeof globalThis extends { Buffer: { isBuffer(value: unknown): value is infer B; }; } ? B : never; type Key = string | NodeBuffer;";
+	"type NodeBuffer = [0] extends [1 & Buffer] ? never : Buffer; type Key = string | NodeBuffer;";
 for (const file of ["index.d.mts", "index.d.cts"]) {
 	const types = readFileSync(join(dist, file), "utf8").replace(/\s+/g, " ");
 	assert.ok(types.includes(keyType), file);
+	for (const name of ["encode", "decode"]) {
+		assert.ok(types.includes(`function ${name}(key: Key, `), file);
+	}
 }
 
 const secret = randomBytes(32);

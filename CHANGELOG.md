@@ -88,17 +88,12 @@
   `null` options, and `algorithms` values such as `true` or a `Set`, used to
   throw a `TypeError`. They now return one of these errors, so code that only
   catches exceptions must also check `error`.
-- TypeScript now checks the key in projects that don't load Node's types, for
-  example with `types: []`, or with no `types` setting in TypeScript 6 or later.
-  Previously, such a project got an error in this package's types or, with
-  `skipLibCheck`, could pass any value as the key. A key typed as
-  `string | undefined`, `unknown` or `Uint8Array` can now have a type error
-  there. Check that the key is set. To pass bytes, load Node's types as the
+- With `skipLibCheck`, TypeScript now checks the key in projects that don't load
+  Node's types, for example with `types: []`, or with no `types` setting in
+  TypeScript 6 or later. Previously, any value was accepted as the key there. A
+  key typed as `string | undefined`, `unknown` or `Uint8Array` can now have a
+  type error. Check that the key is set. To pass bytes, load Node's types as the
   README describes, and convert them with `Buffer.from(bytes)`.
-  `Buffer` keys also have a type error with old `@types/node` versions, such as
-  14, that declare `Buffer` as a class. Use the version for your Node.js release.
-  If your project declares its own global `Buffer`, declare it with `var` and
-  include `isBuffer(value: any): value is Buffer`.
 - `algorithms` in `DecodeOptions` is now `readonly string[]`, so a list declared
   with `as const` is accepted. Code that changes `options.algorithms` in place,
   or reads it as `string[]`, now has a type error. Build the list first, or copy

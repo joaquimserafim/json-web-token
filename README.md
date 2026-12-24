@@ -22,9 +22,10 @@ pnpm add json-web-token
 yarn add json-web-token
 ```
 
-To pass a `Buffer` as the key in TypeScript, install `@types/node`. In
-TypeScript 6 or later, or if your `tsconfig.json` already sets `types`, also
-add `"node"` to `types`.
+TypeScript projects also need `@types/node`. In TypeScript 6 or later, or if
+your `tsconfig.json` already sets `types`, add `"node"` to `types`. Without
+Node's types, TypeScript reports an error in this package's types or, with
+`skipLibCheck`, accepts only text as the key.
 
 ## Quick start
 

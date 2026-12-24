@@ -15,6 +15,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
+import ts from "typescript";
 import { assert, describe, expect, it, vi } from "vitest";
 import {
 	type DecodeOptions,
@@ -2950,5 +2951,30 @@ describe("types for strict TypeScript users", () => {
 		// @ts-expect-error A key must be a string or a Buffer.
 		const decoded = decode(42, hs512Token);
 		expectRejected(decoded, "The key and token are mandatory!");
+	});
+
+	it("refuses a number as the key without Node's types", () => {
+		const file = fileURLToPath(
+			new URL("no-node-types.ts", import.meta.url)
+		);
+		const options: ts.CompilerOptions = {
+			module: ts.ModuleKind.ESNext,
+			moduleResolution: ts.ModuleResolutionKind.Bundler,
+			noEmit: true,
+			strict: true,
+			target: ts.ScriptTarget.ES2022,
+			types: [],
+		};
+		const host = ts.createCompilerHost(options);
+		const { readFile } = host;
+		host.readFile = (name) =>
+			name === file
+				? 'import { encode } from "../src/index";\nencode(42, {});\nencode("key", {});\n'
+				: readFile(name);
+		const program = ts.createProgram([file], options, host);
+		const errors = program.getSemanticDiagnostics(
+			program.getSourceFile(file)
+		);
+		expect(errors.map(({ code }) => code)).toEqual([2345]);
 	});
 });
