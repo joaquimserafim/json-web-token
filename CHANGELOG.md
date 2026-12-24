@@ -30,7 +30,9 @@
     The `algorithm` key was ignored, so those tokens were signed with HS256
     unless a third argument was passed. Passing a different algorithm now
     changes the token's `alg`, so first update any verifier that accepts only
-    HS256.
+    HS256 to accept both, and remove HS256 once no old tokens are in use.
+    RS256 also needs its own key, so check old tokens with the old secret and
+    `["HS256"]`, and new ones with the public key and `["RS256"]`.
   - Claims that include one called `payload`. Wrap them as
     `{ payload: claims }`.
   - Extra keys set to `undefined`. Remove them.
@@ -77,13 +79,17 @@
   - `algorithms` set to an object with its own `includes` method, including a
     `String` object. Pass a list of names, such as `["HS256"]`.
   - An algorithm or a list as the third argument, such as
-    `decode(key, token, ["HS256"])`. Pass `{ algorithms: ["HS256"] }`.
+    `decode(key, token, ["HS256"])`. Pass `{ algorithms: ["HS256"] }`. The
+    restriction then takes effect, so first check which algorithms your
+    existing tokens are really signed with, and list those.
   - Any other third argument that is not an object, such as `false`. Leave it
     out for no restriction. For a class or function with an `algorithms`
     property, pass `{ algorithms: Config.algorithms }` to keep its restriction.
   - `tokens.map(decode.bind(null, key))`, because `map` passes the index as the
     options. Use `tokens.map((token) => decode(key, token))`.
-  - `{ algorithm: "HS256" }`. Pass `{ algorithms: ["HS256"] }`.
+  - `{ algorithm: "HS256" }`. Pass `{ algorithms: ["HS256"] }`. The restriction
+    then takes effect, so first check which algorithms your existing tokens are
+    really signed with, and list those.
   - A `Set`, `Map`, promise or other object with no fields of its own as the
     options, unless it has an `algorithms` value. Pass a plain object, and
     `await` a promise first. An empty `{}` still works.

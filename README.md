@@ -273,19 +273,24 @@ every call, and review these points before you upgrade:
 1. **Claims.** When `payload` has a value, only `header` may sit beside it.
    Put claims such as `exp` inside `payload`, and pass the algorithm as the
    third argument. An `algorithm` key beside `payload` used to be ignored, so
-   those tokens were signed with HS256 unless a third argument was passed. If
-   you now pass a different algorithm, first update any verifier that accepts
-   only HS256. `{ payload: undefined }` is refused, and so is a `null` payload
-   beside a header.
+   those tokens were signed with HS256 unless a third argument was passed. To
+   keep signing with HS256, leave the third argument out. If you now pass a
+   different algorithm, first update any verifier that accepts only HS256 to
+   accept both, and remove HS256 once no old tokens are in use. RS256 also
+   needs its own key, so check old tokens with the old secret and `["HS256"]`,
+   and new ones with the public key and `["RS256"]`.
+   `{ payload: undefined }` is refused, and so is a `null` payload beside a
+   header.
 2. **[Custom headers](#custom-headers).** Pass a plain object such as `{ kid }`.
    Text, arrays and a `Map` are refused.
 3. **[Options for `decode`](#locking-decode-to-a-specific-algorithm).**
    `algorithms` must be a list. Values such as `null` or `false` used to
    remove the restriction and now return an error. So do two mistakes that
    also applied no restriction: `algorithm` instead of `algorithms`, and a
-   list passed directly as the third argument. Pass
-   `{ algorithms: ["HS256"] }`. Leave `algorithms` out, or set it to
-   `undefined`, for no restriction.
+   list passed directly as the third argument. Pass a list such as
+   `{ algorithms: ["HS256"] }`. The restriction then takes effect, so first
+   check which algorithms your existing tokens are really signed with, and list
+   those. Leave `algorithms` out, or set it to `undefined`, for no restriction.
 4. **Signed content that isn't JSON.** `decode` now returns an error for it,
    even when the signature is valid.
 5. **TypeScript.** You may see new type errors for the key or for
