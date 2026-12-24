@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 4.1.0
 
 ### Compatibility
 
@@ -9,7 +9,8 @@
   signature is valid but the payload is not JSON. Previously, it returned a
   null value without an error, exactly like a signed JSON `null`, which
   remains valid. This affects callers that use `decode` only to check
-  signatures on content that is not JSON.
+  signatures on content that is not JSON. Sign JSON instead. For text,
+  `encode(key, text)` signs it as a JSON string.
 - `encode` no longer refuses an object as empty when it has a `toJSON` method,
   such as a class that keeps its data in private fields. It signs what `toJSON`
   returns. This includes `Date` and `URL` objects, which are signed as JSON
@@ -62,6 +63,8 @@
   - Other objects with no enumerable fields of their own, such as a class that
     keeps its data in private fields. Build a plain object from them. An empty
     `{}` still works.
+
+  A falsy header, such as `""` or `null`, still means no custom header.
 - `decode` now returns a `JWTError` for unusable options such as those below.
   Previously, most of them applied no algorithm restriction. The messages are
   `The options must be a plain object!`,
@@ -98,6 +101,15 @@
   with `as const` is accepted. Code that changes `options.algorithms` in place,
   or reads it as `string[]`, now has a type error. Build the list first, or copy
   it with `[...list]`. Nothing changes when the code runs.
+
+### Robustness
+
+- `decode` now refuses a token with too many parts without splitting all of
+  it. Previously, a token made of about 140 MB of dots could crash the process.
+
+The synchronous API, the four algorithms and the supported Node.js versions
+are unchanged. If you are upgrading from a version before 4.0.4, also follow
+the [4.0.4 upgrade notes](#upgrading-to-404).
 
 ## 4.0.4
 

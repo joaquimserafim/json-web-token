@@ -6,10 +6,10 @@
 Sign and verify JSON Web Tokens (JWTs) on Node.js 18 or later. The library
 has zero runtime dependencies and a synchronous result-object API.
 
-**4.0.4 security update.** Check your issuers and verifiers for stricter
-RS256 signature encoding, key and token types, and protected header rules.
-Review the [upgrade guide](#upgrading-to-404), the
-[4.0.4 release notes](./CHANGELOG.md#404) and the
+**Upgrading to 4.1.0.** `encode` and `decode` now return an error for some
+input that they used to ignore or drop silently. Review the
+[upgrade guide](#upgrading-to-410), the
+[4.1.0 release notes](./CHANGELOG.md#410) and the
 [security policy](./SECURITY.md).
 
 ## Install
@@ -265,6 +265,39 @@ Choose one expected algorithm per key from trusted configuration and
 
 `HS256`, `HS384`, `HS512`, `RS256`.
 
+## Upgrading to 4.1.0
+
+Some calls that succeeded before now return an error. Check `error` after
+every call, and review these points before you upgrade:
+
+1. **Claims.** When `payload` has a value, only `header` may sit beside it.
+   Put claims such as `exp` inside `payload`, and pass the algorithm as the
+   third argument. An `algorithm` key beside `payload` used to be ignored, so
+   those tokens were signed with HS256 unless a third argument was passed. If
+   you now pass a different algorithm, first update any verifier that accepts
+   only HS256. `{ payload: undefined }` is refused, and so is a `null` payload
+   beside a header.
+2. **[Custom headers](#custom-headers).** Pass a plain object such as `{ kid }`.
+   Text, arrays and a `Map` are refused.
+3. **[Options for `decode`](#locking-decode-to-a-specific-algorithm).**
+   `algorithms` must be a list. Values such as `null` or `false` used to
+   remove the restriction and now return an error. So do two mistakes that
+   also applied no restriction: `algorithm` instead of `algorithms`, and a
+   list passed directly as the third argument. Pass
+   `{ algorithms: ["HS256"] }`. Leave `algorithms` out, or set it to
+   `undefined`, for no restriction.
+4. **Signed content that isn't JSON.** `decode` now returns an error for it,
+   even when the signature is valid.
+5. **TypeScript.** You may see new type errors for the key or for
+   `algorithms`. See [Install](#install) for the Node.js types you need.
+
+`encode` also accepts objects that it used to refuse as empty, if they have a
+`toJSON` method.
+
+See the [4.1.0 release notes](./CHANGELOG.md#410) for more cases and how to
+fix them. If you are upgrading from a version before 4.0.4, follow the next
+sections too.
+
 ## Upgrading to 4.0.4
 
 1. **Check the issuer first.** For RS256, emit a nonempty signature segment
@@ -308,8 +341,8 @@ TypeScript declarations.
 
 ## Size
 
-Each 4.0.4 runtime entry point is about 2.1 kB gzipped (2,084 bytes for
-ESM and 2,092 bytes for CommonJS). The npm package also includes source
+Each 4.1.0 runtime entry point is about 2.5 kB gzipped (2,456 bytes for
+ESM and 2,463 bytes for CommonJS). The npm package also includes source
 maps, type declarations and documentation.
 
 ## License
